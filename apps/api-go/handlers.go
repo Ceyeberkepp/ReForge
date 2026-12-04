@@ -528,6 +528,10 @@ func (a *App) createDeployment(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 422, map[string]string{"detail": err.Error()})
 		return
 	}
+	if _, _, err := a.resolveJobProfile(input.DepartmentID, input.OptionalSoftware); err != nil {
+		writeJSON(w, 422, map[string]string{"detail": err.Error()})
+		return
+	}
 	row := DeploymentJob{
 		ID: uuid.NewString(), HostID: input.HostID, ImageID: input.ImageID,
 		DepartmentID: input.DepartmentID, OptionalSoftware: list(input.OptionalSoftware),
@@ -572,28 +576,18 @@ func (a *App) deploymentPlan(w http.ResponseWriter, r *http.Request) {
 	}
 	var host Host
 	var image GoldImage
-	a.db.First(&host, "id = ?", job.HostID)
-	a.db.First(&image, "id = ?", job.ImageID)
-
-	var dep *Department
-	var softwareIDs []string
-	if job.DepartmentID != nil {
-		var row Department
-		if a.db.First(&row, "id = ?", *job.DepartmentID).Error == nil {
-			dep = &row
-			softwareIDs = append(softwareIDs, row.RequiredSoftware.Values()...)
-		}
+	if a.db.First(&host, "id = ?", job.HostID).Error != nil || a.db.First(&image, "id = ?", job.ImageID).Error != nil {
+		writeJSON(w, 409, map[string]string{"detail": "deployment host or image is no longer available"})
+		return
 	}
-	softwareIDs = append(softwareIDs, job.OptionalSoftware.Values()...)
-	seen := map[string]bool{}
-	packages := []SoftwarePackage{}
-	for _, sid := range softwareIDs {
-		if sid == "" || seen[sid] { continue }
-		seen[sid] = true
-		var pkg SoftwarePackage
-		if a.db.First(&pkg, "id = ?", sid).Error == nil {
-			packages = append(packages, pkg)
-		}
+	if err := validateFreshDeploymentImage(image); err != nil {
+		writeJSON(w, 409, map[string]string{"detail": err.Error()})
+		return
+	}
+	dep, packages, err := a.resolveJobProfile(job.DepartmentID, job.OptionalSoftware.Values())
+	if err != nil {
+		writeJSON(w, 409, map[string]string{"detail": err.Error()})
+		return
 	}
 	response := map[string]any{
 		"job_id": job.ID, "host": host, "image": image, "software": packages,
