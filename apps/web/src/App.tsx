@@ -134,7 +134,7 @@ function Deployments(p:any){
  const host=p.hosts.find((h:Host)=>h.id===f.host_id);
  const image=p.images.find((i:Img)=>i.id===f.image_id);
  const offered=p.software.filter((s:Sw)=>dept?.optional_software_ids.includes(s.id));
- useEffect(()=>{if(dept?.image_id)setF((x:any)=>({...x,image_id:dept.image_id,optional_software:[]}))},[f.department_id]);
+ useEffect(()=>{setF((x:any)=>({...x,image_id:dept?.image_id||x.image_id,optional_software:[]}))},[f.department_id]);
  function tog(id:string){setF({...f,optional_software:f.optional_software.includes(id)?f.optional_software.filter((x:string)=>x!==id):f.optional_software.concat(id)})}
  async function queue(){try{await req("/api/deployments",{method:"POST",body:JSON.stringify({...f,department_id:f.department_id||null})});setF({host_id:"",image_id:"",department_id:"",optional_software:[]});setStep(0);p.note("Deployment queued");p.changed()}catch(e:any){p.err(e.message)}}
  async function act(id:string,a:string){try{await req("/api/deployments/"+id+"/"+a,{method:"POST"});p.changed()}catch(e:any){p.err(e.message)}}
