@@ -22,8 +22,7 @@ if ($plan.department -and $plan.department.computer_name_pattern) {
 
 foreach ($pkg in ($plan.software | Sort-Object install_order)) {
     if ([string]::IsNullOrWhiteSpace($pkg.silent_install)) {
-        Write-Warning "No silent command configured for $($pkg.name)"
-        continue
+        throw "No silent command configured for $($pkg.name)"
     }
     Write-Host "Installing $($pkg.name)"
     $p = Start-Process -FilePath "cmd.exe" -ArgumentList "/c", $pkg.silent_install -Wait -PassThru -NoNewWindow
@@ -32,19 +31,23 @@ foreach ($pkg in ($plan.software | Sort-Object install_order)) {
     }
 }
 
-if ($plan.department -and $plan.department.ad_ou -and $DomainJoinUser -and $DomainJoinPassword) {
+if ($plan.department -and $plan.department.ad_ou) {
+    if (-not $DomainJoinUser -or -not $DomainJoinPassword) {
+        throw "Domain join requested but credentials are missing."
+    }
     $secure = ConvertTo-SecureString $DomainJoinPassword -AsPlainText -Force
     $cred = [pscredential]::new($DomainJoinUser, $secure)
     $domain = ($plan.department.ad_ou -split ',DC=' | Select-Object -Skip 1) -join '.'
-    if ($domain) {
-        Add-Computer -DomainName $domain -OUPath $plan.department.ad_ou -Credential $cred -Force
-    }
+    if (-not $domain) { throw "Cannot determine domain from configured OU." }
+    Add-Computer -DomainName $domain -OUPath $plan.department.ad_ou -Credential $cred -Force -ErrorAction Stop
 }
 
 foreach ($script in $plan.department.post_install_scripts) {
-    if (Test-Path $script) {
-        & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $script
+    if (-not (Test-Path -LiteralPath $script -PathType Leaf)) {
+        throw "Configured post-install script is missing: $script"
     }
+    & powershell.exe -NoProfile -File $script
+    if ($LASTEXITCODE -ne 0) { throw "Post-install script failed with exit code $LASTEXITCODE" }
 }
 
 Write-Host "ReForge post-install stage completed."
