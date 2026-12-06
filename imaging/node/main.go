@@ -59,13 +59,15 @@ func transfer(src, dst string, expected *Manifest) (Manifest, error) {
   if !success { os.Remove(dst) }
  }()
  hasher := sha256.New()
- n, err := io.Copy(io.MultiWriter(out, hasher), in)
+ n, err := io.CopyBuffer(io.MultiWriter(sparseOutput{out}, hasher), in, make([]byte, 1<<20))
  if err != nil { return result, err }
  if n != size { return result, errors.New("source size changed during transfer") }
  result = Manifest{Format: imageFormat, Size: n, SHA256: hex.EncodeToString(hasher.Sum(nil))}
  if expected != nil && (expected.Format != imageFormat || expected.Size != n || expected.SHA256 != result.SHA256) {
   return result, errors.New("copied data does not match image manifest")
  }
+ // A trailing zero extent may have advanced the file offset without writing.
+ if err := out.Truncate(n); err != nil { return result, err }
  if err := out.Sync(); err != nil { return result, err }
  if err := out.Close(); err != nil { return result, err }
  success = true
