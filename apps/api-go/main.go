@@ -89,6 +89,7 @@ func main() {
 
 		protected.Get("/api/deployments", app.listDeployments)
 		protected.Post("/api/deployments", app.createDeployment)
+		protected.Post("/api/deployments/batch", app.createDeploymentBatch)
 		protected.Post("/api/deployments/{id}/{action}", app.deploymentAction)
 		protected.Get("/api/deployments/{id}/plan", app.deploymentPlan)
 
