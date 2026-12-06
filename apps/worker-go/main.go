@@ -83,17 +83,16 @@ func main() {
 			time.Sleep(2 * time.Second)
 			continue
 		}
-		if !execute {
-			_ = client.patch(job.ID, map[string]any{
-				"status": "waiting", "progress": 0, "current_step": "Waiting for imaging node",
-			})
-			continue
+		step := "Waiting for imaging node"
+		if execute {
+			step = "Imaging node required"
 		}
-
-		// Privileged raw-disk execution belongs to the separately installed imaging node.
-		// The orchestration worker must not pretend that an image was applied.
-		_ = client.patch(job.ID, map[string]any{
-			"status": "waiting", "progress": 0, "current_step": "Imaging node required",
-		})
+		// No disk execution here. Back off on rejected or unavailable updates.
+		if err := client.patch(job.ID, map[string]any{
+			"status": "waiting", "progress": 0, "current_step": step,
+		}); err != nil {
+			log.Printf("queue handoff error: %v", err)
+			time.Sleep(2 * time.Second)
+		}
 	}
 }
