@@ -8,7 +8,7 @@ SERIAL="$(cat /sys/class/dmi/id/product_serial 2>/dev/null || true)"
 MFG="$(cat /sys/class/dmi/id/sys_vendor 2>/dev/null || true)"
 MODEL="$(cat /sys/class/dmi/id/product_name 2>/dev/null || true)"
 
-curl -fsS -X POST "${API}/api/hosts/register"   -H 'Content-Type: application/json'   -d "$(python3 - "$MAC" "$SERIAL" "$MFG" "$MODEL" <<'PY'
+PAYLOAD="$(python3 - "$MAC" "$SERIAL" "$MFG" "$MODEL" <<'PY'
 import json
 import sys
 print(json.dumps({
@@ -19,4 +19,5 @@ print(json.dumps({
 }))
 PY
 )"
+curl -fsS -X POST "${API}/api/hosts/register" -H 'Content-Type: application/json' --data-binary "$PAYLOAD"
 echo
