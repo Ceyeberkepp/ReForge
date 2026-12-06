@@ -14,6 +14,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/go-ldap/ldap/v3"
 	"github.com/google/uuid"
+	"gorm.io/gorm"
 )
 
 func (a *App) login(w http.ResponseWriter, r *http.Request) {
@@ -513,6 +514,7 @@ func (a *App) listDeployments(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *App) createDeployment(w http.ResponseWriter, r *http.Request) {
+	if !a.requireAdminPermission(w, r, "pxe.install") { return }
 	var input DeploymentDTO
 	if json.NewDecoder(r.Body).Decode(&input) != nil || input.HostID == "" || input.ImageID == "" {
 		writeJSON(w, 400, map[string]string{"detail": "host and image are required"})
@@ -546,6 +548,7 @@ func (a *App) createDeployment(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *App) deploymentAction(w http.ResponseWriter, r *http.Request) {
+	if !a.requireAdminPermission(w, r, "pxe.install") { return }
 	id := chi.URLParam(r, "id")
 	action := chi.URLParam(r, "action")
 	var row DeploymentJob
@@ -553,16 +556,22 @@ func (a *App) deploymentAction(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 404, map[string]string{"detail": "deployment not found"})
 		return
 	}
-	switch action {
-	case "cancel":
-		row.Status, row.CurrentStep = "canceled", "Canceled"
-	case "retry":
-		row.Status, row.Progress, row.CurrentStep = "queued", 0, "Queued"
-	default:
-		writeJSON(w, 404, map[string]string{"detail": "unknown action"})
+	status, step, progress, ok := deploymentActionState(row.Status, row.Progress, action)
+	if !ok {
+		writeJSON(w, 409, map[string]string{"detail": "deployment action is not allowed in its current state"})
 		return
 	}
-	a.db.Save(&row)
+	result := a.db.Model(&DeploymentJob{}).Where("id = ? AND status = ?", id, row.Status).
+		Updates(map[string]any{"status": status, "progress": progress, "current_step": step})
+	if result.Error != nil {
+		writeJSON(w, 503, map[string]string{"detail": "deployment update failed"})
+		return
+	}
+	if result.RowsAffected != 1 {
+		writeJSON(w, 409, map[string]string{"detail": "deployment state changed; reload and retry"})
+		return
+	}
+	row.Status, row.CurrentStep, row.Progress = status, step, progress
 	a.audit(r, action, "deployment", id, true, "")
 	writeJSON(w, 200, deploymentDTO(row))
 }
@@ -611,19 +620,31 @@ func (a *App) workerUpdate(w http.ResponseWriter, r *http.Request) {
 		Progress    *int    `json:"progress"`
 		CurrentStep *string `json:"current_step"`
 	}
-	if json.NewDecoder(r.Body).Decode(&input) != nil {
+	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096))
+	if decoder.Decode(&input) != nil || decoder.Decode(new(any)) != io.EOF {
 		writeJSON(w, 400, map[string]string{"detail": "invalid update"})
 		return
 	}
-	var row DeploymentJob
-	if a.db.First(&row, "id = ?", id).Error != nil {
-		writeJSON(w, 404, map[string]string{"detail": "deployment not found"})
+	// The orchestration worker cannot certify physical imaging completion.
+	if !validWorkerHandoff(input.Status, input.Progress, input.CurrentStep) {
+		writeJSON(w, 422, map[string]string{"detail": "worker may only hand off queued jobs to an imaging node"})
 		return
 	}
-	if input.Status != nil { row.Status = *input.Status }
-	if input.Progress != nil { row.Progress = *input.Progress }
-	if input.CurrentStep != nil { row.CurrentStep = *input.CurrentStep }
-	a.db.Save(&row)
+	result := a.db.Model(&DeploymentJob{}).Where("id = ? AND status = ?", id, "queued").
+		Updates(map[string]any{"status": "waiting", "progress": 0, "current_step": *input.CurrentStep})
+	if result.Error != nil {
+		writeJSON(w, 503, map[string]string{"detail": "worker update failed"})
+		return
+	}
+	if result.RowsAffected != 1 {
+		writeJSON(w, 409, map[string]string{"detail": "deployment is no longer queued"})
+		return
+	}
+	var row DeploymentJob
+	if err := a.db.First(&row, "id = ?", id).Error; err != nil {
+		writeJSON(w, 503, map[string]string{"detail": "deployment could not be read"})
+		return
+	}
 	writeJSON(w, 200, deploymentDTO(row))
 }
 
@@ -849,8 +870,13 @@ func (a *App) listAudit(w http.ResponseWriter, r *http.Request) {
 
 func (a *App) workerNextJob(w http.ResponseWriter, r *http.Request) {
 	var row DeploymentJob
-	if a.db.Where("status = ?", "queued").Order("created_at asc").First(&row).Error != nil {
+	err := a.db.Where("status = ?", "queued").Order("created_at asc, id asc").First(&row).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
 		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	if err != nil {
+		writeJSON(w, 503, map[string]string{"detail": "deployment queue unavailable"})
 		return
 	}
 	writeJSON(w, 200, deploymentDTO(row))
