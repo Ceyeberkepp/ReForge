@@ -163,15 +163,21 @@ func restore(image, target string) error {
 }
 
 func main() {
- operation := flag.String("action", "", "capture, verify, restore or download")
+ operation := flag.String("action", "", "capture, verify, restore, download, inventory or preflight")
  source := flag.String("source", "", "regular-file input/image")
  destination := flag.String("destination", "", "new regular-file output")
  apiURL := flag.String("api", "", "HTTPS ReForge API URL")
  jobID := flag.String("job", "", "assigned deployment job identifier")
  digest := flag.String("sha256", "", "expected image digest from trusted job plan")
+ diskIdentity := flag.String("disk-id", "", "exact hardware identity reported by inventory")
+ imageBytes := flag.Int64("image-bytes", 0, "raw expanded image byte length for physical disk preflight")
  flag.Parse()
  var err error
  switch *operation {
+ case "preflight":
+  err = preflightDisk(*diskIdentity,*imageBytes)
+ case "inventory":
+  err = printDiskInventory()
  case "capture":
   err = capture(*source, *destination)
  case "verify":
@@ -183,7 +189,7 @@ func main() {
  case "download":
   err = downloadJobImage(*apiURL,*jobID,os.Getenv("REFORGE_WORKER_TOKEN"),*digest,*destination)
  default:
-  err = errors.New("action must be capture, verify, restore or download")
+  err = errors.New("action must be capture, verify, restore, download, inventory or preflight")
  }
  if err != nil {
   fmt.Fprintln(os.Stderr, "reforge imaging:", err)
