@@ -72,15 +72,18 @@ func (a *App) streamUpload(w http.ResponseWriter,r *http.Request,kind,id string)
 	name:=sanitizeUploadName(part.FileName())
 	if !allowedUploadExt(kind,name){writeJSON(w,400,map[string]string{"detail":"unsupported file type for "+kind});return "","",0,false}
 	dir:=filepath.Join(a.cfg.ContentRoot,kind)
-	finalName:=id+"-"+name
+	// A new upload must never replace the bytes of an earlier image version.
+	finalName:=id+"-"+uuid.NewString()+"-"+name
 	finalPath:=filepath.Join(dir,finalName)
 	tmpPath:=finalPath+".part-"+uuid.NewString()
 	out,err:=os.OpenFile(tmpPath,os.O_CREATE|os.O_WRONLY|os.O_EXCL,0o640)
 	if err!=nil{writeJSON(w,500,map[string]string{"detail":"unable to create upload file"});return "","",0,false}
 	hash:=sha256.New()
 	n,copyErr:=io.Copy(io.MultiWriter(out,hash),part)
+	var syncErr error
+	if copyErr==nil { syncErr=out.Sync() }
 	closeErr:=out.Close()
-	if copyErr!=nil||closeErr!=nil{_ = os.Remove(tmpPath);writeJSON(w,500,map[string]string{"detail":"upload failed"});return "","",0,false}
+	if copyErr!=nil||syncErr!=nil||closeErr!=nil{_ = os.Remove(tmpPath);writeJSON(w,500,map[string]string{"detail":"upload failed"});return "","",0,false}
 	if err:=os.Rename(tmpPath,finalPath);err!=nil{_ = os.Remove(tmpPath);writeJSON(w,500,map[string]string{"detail":"unable to finalize upload"});return "","",0,false}
 	return finalPath,hex.EncodeToString(hash.Sum(nil)),n,true
 }
