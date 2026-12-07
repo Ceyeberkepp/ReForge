@@ -146,6 +146,8 @@ ReForge can work with an existing DHCP server instead of forcing DHCP replacemen
 
 ## Security
 
+- [Release protection and signed distributions](docs/release-protection.md)
+
 Security-related design includes:
 
 - authenticated administrator sessions
