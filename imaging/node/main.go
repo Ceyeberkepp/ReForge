@@ -163,9 +163,12 @@ func restore(image, target string) error {
 }
 
 func main() {
- operation := flag.String("action", "", "capture, verify or restore")
+ operation := flag.String("action", "", "capture, verify, restore or download")
  source := flag.String("source", "", "regular-file input/image")
  destination := flag.String("destination", "", "new regular-file output")
+ apiURL := flag.String("api", "", "HTTPS ReForge API URL")
+ jobID := flag.String("job", "", "assigned deployment job identifier")
+ digest := flag.String("sha256", "", "expected image digest from trusted job plan")
  flag.Parse()
  var err error
  switch *operation {
@@ -177,8 +180,10 @@ func main() {
   if err == nil { fmt.Printf("verified %s (%d bytes, sha256 %s)\n", filepath.Base(*source), m.Size, m.SHA256) }
  case "restore":
   err = restore(*source, *destination)
+ case "download":
+  err = downloadJobImage(*apiURL,*jobID,os.Getenv("REFORGE_WORKER_TOKEN"),*digest,*destination)
  default:
-  err = errors.New("action must be capture, verify or restore")
+  err = errors.New("action must be capture, verify, restore or download")
  }
  if err != nil {
   fmt.Fprintln(os.Stderr, "reforge imaging:", err)

@@ -128,6 +128,8 @@ func main() {
 		worker.Use(app.workerAuth)
 		worker.Get("/api/worker/jobs/next", app.workerNextJob)
 		worker.Get("/api/worker/deployments/{id}/plan", app.deploymentPlan)
+		worker.Get("/api/worker/deployments/{id}/image", app.workerImageDownload)
+		worker.Head("/api/worker/deployments/{id}/image", app.workerImageDownload)
 		worker.Patch("/api/worker/deployments/{id}", app.workerUpdate)
 	})
 
