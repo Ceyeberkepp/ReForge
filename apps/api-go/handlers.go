@@ -528,7 +528,7 @@ func (a *App) createDeployment(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 404, map[string]string{"detail": "host or image not found"})
 		return
 	}
-	if err := validateFreshDeploymentImage(image); err != nil {
+	if err := validateQueueImage(a.cfg.ContentRoot, image); err != nil {
 		writeJSON(w, 422, map[string]string{"detail": err.Error()})
 		return
 	}
@@ -537,7 +537,7 @@ func (a *App) createDeployment(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	row := DeploymentJob{
-		ID: uuid.NewString(), HostID: input.HostID, ImageID: input.ImageID,
+		ID: uuid.NewString(), HostID: input.HostID, ImageID: input.ImageID, ImageApproval: imageApproval(image),
 		DepartmentID: input.DepartmentID, OptionalSoftware: list(input.OptionalSoftware),
 		Status: "queued", Progress: 0, CurrentStep: "Queued", CreatedAt: time.Now().UTC(),
 	}
@@ -562,6 +562,21 @@ func (a *App) deploymentAction(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		writeJSON(w, 409, map[string]string{"detail": "deployment action is not allowed in its current state"})
 		return
+	}
+	if action == "retry" {
+		var image GoldImage
+		if a.db.First(&image, "id = ?", row.ImageID).Error != nil {
+			writeJSON(w, 409, map[string]string{"detail":"approved image no longer exists; queue a new deployment"})
+			return
+		}
+		if err := validateJobImageApproval(row, image); err != nil {
+			writeJSON(w, 409, map[string]string{"detail":err.Error()})
+			return
+		}
+		if err := validateQueueImage(a.cfg.ContentRoot, image); err != nil {
+			writeJSON(w, 409, map[string]string{"detail":err.Error()})
+			return
+		}
 	}
 	result := a.db.Model(&DeploymentJob{}).Where("id = ? AND status = ?", id, row.Status).
 		Updates(map[string]any{"status": status, "progress": progress, "current_step": step})
@@ -591,7 +606,7 @@ func (a *App) deploymentPlan(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 409, map[string]string{"detail": "deployment host or image is no longer available"})
 		return
 	}
-	if err := validateFreshDeploymentImage(image); err != nil {
+	if err := validateJobImageApproval(job, image); err != nil {
 		writeJSON(w, 409, map[string]string{"detail": err.Error()})
 		return
 	}

@@ -55,7 +55,7 @@ func (a *App) createDeploymentBatch(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 404, map[string]string{"detail":"image not found"})
 		return
 	}
-	if err := validateFreshDeploymentImage(image); err != nil {
+	if err := validateQueueImage(a.cfg.ContentRoot, image); err != nil {
 		writeJSON(w, 422, map[string]string{"detail":err.Error()})
 		return
 	}
@@ -67,7 +67,7 @@ func (a *App) createDeploymentBatch(w http.ResponseWriter, r *http.Request) {
 	now := time.Now().UTC()
 	for _, id := range input.HostIDs {
 		rows = append(rows, DeploymentJob{
-			ID: uuid.NewString(), HostID:id, ImageID:input.ImageID,
+			ID: uuid.NewString(), HostID:id, ImageID:input.ImageID, ImageApproval:imageApproval(image),
 			DepartmentID:input.DepartmentID, OptionalSoftware:list(input.OptionalSoftware),
 			Status:"queued", CurrentStep:"Queued", CreatedAt:now,
 		})
