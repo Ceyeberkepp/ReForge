@@ -63,6 +63,8 @@ func main() {
 		protected.Post("/api/auth/password", app.changePassword)
 
 		protected.Get("/api/dashboard", app.dashboard)
+		protected.Get("/api/installation/protection", app.installationProtection)
+		protected.Post("/api/installation/entitlement", app.installEntitlement)
 
 		protected.Get("/api/images", app.listImages)
 		protected.Post("/api/images", app.saveImage)
