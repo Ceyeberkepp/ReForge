@@ -59,7 +59,31 @@ services:
       - reforge-neo4j:/data
     restart: unless-stopped
 
+  content-init:
+    image: reforge-api-local
+    build:
+      context: ../apps/api-go
+    user: "0:0"
+    command: ["--init-content"]
+    environment:
+      REFORGE_CONTENT_ROOT: /var/lib/reforge/content
+    volumes:
+      - reforge-content:/var/lib/reforge/content
+    restart: "no"
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+      - DAC_OVERRIDE
+      - FOWNER
+
   api:
+    image: reforge-api-local
+    depends_on:
+      content-init:
+        condition: service_completed_successfully
     build:
       context: ../apps/api-go
     environment:
