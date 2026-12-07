@@ -66,6 +66,7 @@ func (j JSONList) Values() []string {
 }
 
 type GoldImage struct {
+	FileStatus string `gorm:"-" json:"file_status,omitempty"`
 	ID            string    `gorm:"primaryKey" json:"id"`
 	Name          string    `gorm:"uniqueIndex;size:160" json:"name"`
 	OSName        string    `json:"os_name"`
@@ -80,6 +81,7 @@ type GoldImage struct {
 }
 
 type SoftwarePackage struct {
+	FileStatus string `gorm:"-" json:"file_status,omitempty"`
 	ID                string `gorm:"primaryKey" json:"id"`
 	Name              string `gorm:"index;size:160" json:"name"`
 	Version           string `json:"version"`
@@ -92,6 +94,7 @@ type SoftwarePackage struct {
 }
 
 type DriverPack struct {
+	FileStatus string `gorm:"-" json:"file_status,omitempty"`
 	ID           string    `gorm:"primaryKey" json:"id"`
 	Name         string    `gorm:"index;size:160" json:"name"`
 	Vendor       string    `gorm:"index;size:120" json:"vendor"`
@@ -229,6 +232,7 @@ type UserGroupDTO struct {
 }
 
 type ISOImage struct {
+	FileStatus string `gorm:"-" json:"file_status,omitempty"`
 	ID           string    `gorm:"primaryKey" json:"id"`
 	Name         string    `gorm:"uniqueIndex;size:160" json:"name"`
 	OSFamily     string    `json:"os_family"`

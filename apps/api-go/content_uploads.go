@@ -3,6 +3,8 @@ package main
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
+	"syscall"
 	"fmt"
 	"io"
 	"mime/multipart"
@@ -45,7 +47,7 @@ func allowedUploadExt(kind, name string) bool {
 }
 
 func (a *App) ensureContentRoot() error {
-	for _, d := range []string{"gold","iso","drivers","software"} {
+	for _, d := range []string{"gold","iso","driver","drivers","software"} {
 		if err := os.MkdirAll(filepath.Join(a.cfg.ContentRoot,d), 0o750); err != nil { return err }
 	}
 	return nil
@@ -64,12 +66,16 @@ func firstFilePart(r *http.Request) (*multipart.Part,error) {
 
 func (a *App) streamUpload(w http.ResponseWriter,r *http.Request,kind,id string) (string,string,int64,bool) {
 	if !a.requireAdminPermission(w,r,"admin.pxe"){return "","",0,false}
-	if err:=a.ensureContentRoot();err!=nil{writeJSON(w,500,map[string]string{"detail":"content storage unavailable"});return "","",0,false}
-	r.Body=http.MaxBytesReader(w,r.Body,maxUploadBytes)
+	if err:=a.ensureContentRoot();err!=nil{uploadStorageError(w,err);return "","",0,false}
+	r.Body=http.MaxBytesReader(w,r.Body,maxUploadBytes+(1<<20))
 	part,err:=firstFilePart(r)
 	if err!=nil{writeJSON(w,400,map[string]string{"detail":"multipart file upload required"});return "","",0,false}
-	defer part.Close()
+	return a.storeUploadPart(w,r,kind,id,part)
+}
+
+func (a *App) storeUploadPart(w http.ResponseWriter,r *http.Request,kind,id string,part *multipart.Part) (string,string,int64,bool) {
 	name:=sanitizeUploadName(part.FileName())
+	if len(name)>160 {writeJSON(w,400,map[string]string{"detail":"file name is too long"});return "","",0,false}
 	if !allowedUploadExt(kind,name){writeJSON(w,400,map[string]string{"detail":"unsupported file type for "+kind});return "","",0,false}
 	dir:=filepath.Join(a.cfg.ContentRoot,kind)
 	// A new upload must never replace the bytes of an earlier image version.
@@ -77,14 +83,21 @@ func (a *App) streamUpload(w http.ResponseWriter,r *http.Request,kind,id string)
 	finalPath:=filepath.Join(dir,finalName)
 	tmpPath:=finalPath+".part-"+uuid.NewString()
 	out,err:=os.OpenFile(tmpPath,os.O_CREATE|os.O_WRONLY|os.O_EXCL,0o640)
-	if err!=nil{writeJSON(w,500,map[string]string{"detail":"unable to create upload file"});return "","",0,false}
+	if err!=nil{uploadStorageError(w,err);return "","",0,false}
 	hash:=sha256.New()
-	n,copyErr:=io.Copy(io.MultiWriter(out,hash),part)
+	n,copyErr:=io.Copy(io.MultiWriter(out,hash),io.LimitReader(part,maxUploadBytes+1))
 	var syncErr error
-	if copyErr==nil { syncErr=out.Sync() }
+	if copyErr==nil && n>0 && n<=maxUploadBytes { syncErr=out.Sync() }
 	closeErr:=out.Close()
-	if copyErr!=nil||syncErr!=nil||closeErr!=nil{_ = os.Remove(tmpPath);writeJSON(w,500,map[string]string{"detail":"upload failed"});return "","",0,false}
-	if err:=os.Rename(tmpPath,finalPath);err!=nil{_ = os.Remove(tmpPath);writeJSON(w,500,map[string]string{"detail":"unable to finalize upload"});return "","",0,false}
+	if n>maxUploadBytes{_ = os.Remove(tmpPath);writeJSON(w,413,map[string]string{"detail":"file exceeds 64 GiB upload limit"});return "","",0,false}
+	if copyErr!=nil||syncErr!=nil||closeErr!=nil{
+		_ = os.Remove(tmpPath)
+		for _,e:=range []error{copyErr,syncErr,closeErr}{if e!=nil{uploadStorageError(w,e);break}}
+		return "","",0,false
+	}
+	if n==0{_ = os.Remove(tmpPath);writeJSON(w,400,map[string]string{"detail":"empty file"});return "","",0,false}
+	if r.Context().Err()!=nil{_ = os.Remove(tmpPath);return "","",0,false}
+	if err:=os.Rename(tmpPath,finalPath);err!=nil{_ = os.Remove(tmpPath);uploadStorageError(w,err);return "","",0,false}
 	return finalPath,hex.EncodeToString(hash.Sum(nil)),n,true
 }
 
@@ -110,7 +123,7 @@ func (a *App) uploadISO(w http.ResponseWriter,r *http.Request){
 	writeJSON(w,200,map[string]any{"path":path,"checksum":sum,"size":size,"iso":row})
 }
 
-func (a *App) listDrivers(w http.ResponseWriter,r *http.Request){var rows []DriverPack;a.db.Order("vendor,model,name").Find(&rows);writeJSON(w,200,rows)}
+func (a *App) listDrivers(w http.ResponseWriter,r *http.Request){var rows []DriverPack;if err:=a.db.Order("vendor,model,name").Find(&rows).Error;err!=nil{writeJSON(w,503,map[string]string{"detail":"driver catalog unavailable"});return};for i:=range rows{rows[i].FileStatus=contentFileState(rows[i].PackagePath)};writeJSON(w,200,rows)}
 func (a *App) saveDriver(w http.ResponseWriter,r *http.Request){
 	if !a.requireAdminPermission(w,r,"admin.pxe"){return}
 	var row DriverPack
@@ -144,4 +157,20 @@ func (a *App) uploadSoftware(w http.ResponseWriter,r *http.Request){
 	if a.db.Save(&row).Error!=nil{writeJSON(w,500,map[string]string{"detail":"metadata update failed"});return}
 	a.audit(r,"upload","software",id,true,fmt.Sprintf("%d bytes sha256=%s",size,sum))
 	writeJSON(w,200,map[string]any{"path":path,"checksum":sum,"size":size,"software":row})
+}
+
+func uploadStorageError(w http.ResponseWriter, err error) {
+	var maxErr *http.MaxBytesError
+	switch {
+	case errors.As(err,&maxErr):
+		writeJSON(w,413,map[string]string{"detail":"file exceeds 64 GiB upload limit"})
+	case errors.Is(err,syscall.ENOSPC),errors.Is(err,syscall.EDQUOT):
+		writeJSON(w,507,map[string]string{"detail":"image storage is full or quota exceeded"})
+	case errors.Is(err,os.ErrPermission),errors.Is(err,syscall.EROFS):
+		writeJSON(w,500,map[string]string{"detail":"image storage is not writable by the API service"})
+	case errors.Is(err,io.ErrUnexpectedEOF):
+		writeJSON(w,400,map[string]string{"detail":"upload interrupted before the entire file arrived"})
+	default:
+		writeJSON(w,500,map[string]string{"detail":"could not store upload; check connection and server storage"})
+	}
 }

@@ -98,26 +98,27 @@ func (a *App) health(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *App) dashboard(w http.ResponseWriter, r *http.Request) {
-	count := func(model any) int64 {
+	result:=map[string]any{}
+	for key,model:=range map[string]any{
+		"images":&GoldImage{},"isos":&ISOImage{},"clones":&CloneImage{},"drivers":&DriverPack{},
+		"departments":&Department{},"software":&SoftwarePackage{},"hosts":&Host{},
+	}{
 		var n int64
-		_ = a.db.Model(model).Count(&n).Error
-		return n
+		if err:=a.db.Model(model).Count(&n).Error;err!=nil{writeJSON(w,503,map[string]string{"detail":"dashboard inventory unavailable"});return}
+		result[key]=n
 	}
-	var queued, running, waiting int64
-	a.db.Model(&DeploymentJob{}).Where("status = ?", "queued").Count(&queued)
-	a.db.Model(&DeploymentJob{}).Where("status = ?", "running").Count(&running)
-	a.db.Model(&DeploymentJob{}).Where("status = ?", "waiting").Count(&waiting)
-	writeJSON(w, 200, map[string]any{
-		"images": count(&GoldImage{}), "isos": count(&ISOImage{}), "clones": count(&CloneImage{}),
-		"drivers": count(&DriverPack{}), "departments": count(&Department{}),
-		"software": count(&SoftwarePackage{}), "hosts": count(&Host{}),
-		"queued_deployments": queued, "running_deployments": running, "waiting_deployments": waiting,
-	})
+	for _,status:=range []string{"queued","running","waiting"}{
+		var n int64
+		if err:=a.db.Model(&DeploymentJob{}).Where("status = ?",status).Count(&n).Error;err!=nil{writeJSON(w,503,map[string]string{"detail":"deployment queue unavailable"});return}
+		result[status+"_deployments"]=n
+	}
+	writeJSON(w,200,result)
 }
 
 func (a *App) listImages(w http.ResponseWriter, r *http.Request) {
 	var rows []GoldImage
-	a.db.Order("created_at desc").Find(&rows)
+	if err:=a.db.Order("created_at desc").Find(&rows).Error;err!=nil{writeJSON(w,503,map[string]string{"detail":"catalog unavailable"});return}
+	for i:=range rows { rows[i].FileStatus=contentFileState(rows[i].ImagePath) }
 	writeJSON(w, 200, rows)
 }
 
@@ -231,7 +232,8 @@ func (a *App) deleteDepartment(w http.ResponseWriter, r *http.Request) {
 
 func (a *App) listSoftware(w http.ResponseWriter, r *http.Request) {
 	var rows []SoftwarePackage
-	a.db.Order("install_order,name").Find(&rows)
+	if err:=a.db.Order("install_order,name").Find(&rows).Error;err!=nil{writeJSON(w,503,map[string]string{"detail":"catalog unavailable"});return}
+	for i:=range rows { rows[i].FileStatus=contentFileState(rows[i].InstallerPath) }
 	writeJSON(w, 200, rows)
 }
 

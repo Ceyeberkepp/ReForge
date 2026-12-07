@@ -136,7 +136,7 @@ func (a *App) deleteGroup(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(204)
 }
 
-func (a *App) listISOs(w http.ResponseWriter,r *http.Request){var rows []ISOImage;a.db.Order("created_at desc").Find(&rows);writeJSON(w,200,rows)}
+func (a *App) listISOs(w http.ResponseWriter,r *http.Request){var rows []ISOImage;if err:=a.db.Order("created_at desc").Find(&rows).Error;err!=nil{writeJSON(w,503,map[string]string{"detail":"ISO catalog unavailable"});return};for i:=range rows{rows[i].FileStatus=contentFileState(rows[i].SourcePath)};writeJSON(w,200,rows)}
 func (a *App) saveISO(w http.ResponseWriter,r *http.Request){
 	if !a.requireAdminPermission(w,r,"admin.pxe"){return}
 	var row ISOImage;if decodeJSON(r,&row)!=nil||strings.TrimSpace(row.Name)==""{writeJSON(w,400,map[string]string{"detail":"name is required"});return}
