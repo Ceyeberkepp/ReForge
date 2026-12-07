@@ -93,8 +93,13 @@ func (a *App) uploadGoldImage(w http.ResponseWriter,r *http.Request){
 	var row GoldImage
 	if a.db.First(&row,"id = ?",id).Error!=nil{writeJSON(w,404,map[string]string{"detail":"gold image not found"});return}
 	path,sum,size,ok:=a.streamUpload(w,r,"gold",id);if !ok{return}
-	row.ImagePath=path;row.Checksum=sum
-	if a.db.Save(&row).Error!=nil{writeJSON(w,500,map[string]string{"detail":"metadata update failed"});return}
+	// Generalization attestation belongs to the previous bytes, not a replacement.
+	result:=a.db.Model(&GoldImage{}).Where("id = ?",id).Updates(map[string]any{
+		"image_path":path,"checksum":sum,"sysprep_ready":false,
+	})
+	if result.Error!=nil{writeJSON(w,500,map[string]string{"detail":"image metadata update failed"});return}
+	if result.RowsAffected!=1{_ = os.Remove(path);writeJSON(w,409,map[string]string{"detail":"image metadata update failed"});return}
+	if a.db.First(&row,"id = ?",id).Error!=nil{writeJSON(w,409,map[string]string{"detail":"image metadata unavailable"});return}
 	a.audit(r,"upload","gold-image",id,true,fmt.Sprintf("%d bytes",size))
 	writeJSON(w,200,map[string]any{"path":path,"checksum":sum,"size":size,"image":row})
 }

@@ -47,8 +47,8 @@ func (a *App) workerImageDownload(w http.ResponseWriter,r *http.Request) {
  }
  var image GoldImage
  if a.db.First(&image,"id = ?",job.ImageID).Error!=nil {http.NotFound(w,r);return}
- if err:=validateFreshDeploymentImage(image);err!=nil {
-  writeJSON(w,422,map[string]string{"detail":err.Error()});return
+ if err:=validateJobImageApproval(job,image);err!=nil {
+  writeJSON(w,409,map[string]string{"detail":err.Error()});return
  }
  f,info,err:=openJobImage(a.cfg.ContentRoot,image)
  if err!=nil {writeJSON(w,409,map[string]string{"detail":"assigned image is not available as verified upload metadata"});return}
