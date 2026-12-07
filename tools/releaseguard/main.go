@@ -173,7 +173,10 @@ func verify(root,keyPath,expectedVersion string)error{
 }
 
 func main(){
-	action:=flag.String("action","","keygen, sign or verify")
+	action:=flag.String("action","","keygen, sign, verify, issue-entitlement or entitlement-public-key")
+	installationID:=flag.String("installation-id","","installation ID from ReForge Settings")
+	licenseID:=flag.String("license-id","","entitlement identifier")
+	expires:=flag.String("expires","","entitlement expiration in RFC3339 UTC")
 	root:=flag.String("root","","staged release directory")
 	version:=flag.String("version","","release version (required for sign and verify)")
 	priv:=flag.String("private-key","","offline Ed25519 private PEM")
@@ -184,7 +187,9 @@ func main(){
 	case "keygen":err=generateKeys(*priv,*pub)
 	case "sign":if *root==""||*priv==""{err=errors.New("release directory and private key required")}else{err=sign(*root,*version,*priv)}
 	case "verify":if *root==""||*pub==""{err=errors.New("release directory and public key required")}else{err=verify(*root,*pub,*version)}
-	default:err=errors.New("specify keygen, sign or verify")
+	case "issue-entitlement":err=issueEntitlement(*priv,*installationID,*licenseID,*expires)
+	case "entitlement-public-key":err=printEntitlementPublicKey(*pub)
+	default:err=errors.New("specify a supported action")
 	}
 	if err!=nil{fmt.Fprintln(os.Stderr,"releaseguard:",err);os.Exit(1)}
 }

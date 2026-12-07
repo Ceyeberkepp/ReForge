@@ -253,12 +253,25 @@ function PXE(){
   <section className="panel"><h3>Boot configuration</h3><div className="pxeSummary"><div><span>BIOS</span><b>{f.bios_boot_file}</b></div><div><span>UEFI x64</span><b>{f.uefi_boot_file}</b></div><div><span>Next server</span><b>{f.next_server||"Set your ReForge/TFTP server"}</b></div><div><span>ReForge chain URL</span><b className="mono">{bootURL}</b></div></div></section>
  </div>
 }
+function InstallationProtection(){
+ const [status,setStatus]=useState<any>(null),[token,setToken]=useState(""),[error,setError]=useState(""),[busy,setBusy]=useState(false);
+ useEffect(()=>{req("/api/installation/protection").then(setStatus).catch((e:any)=>setError(e.message))},[]);
+ async function install(e:FormEvent){e.preventDefault();setBusy(true);setError("");try{setStatus(await req("/api/installation/entitlement",{method:"POST",body:JSON.stringify({token})}));setToken("")}catch(e:any){setError(e.message)}finally{setBusy(false)}}
+ const labels:Record<string,string>={unconfigured:"Issuer not configured",invalid_issuer:"Invalid issuer key",not_installed:"No entitlement installed",invalid:"Invalid or expired",valid:"Verified"};
+ return <section className="panel"><h3>Installation protection</h3><p>Verify an offline entitlement signed by the ReForge owner and issued for this installation. Verification is informational; deployment access is unchanged.</p>
+ {error&&<div className="alert error">{error}</div>}
+ {status&&<><div className="settingsRows"><div><span>Installation ID</span><code style={{overflowWrap:"anywhere"}}>{status.installation_id}</code></div><div><span>Entitlement</span><b>{labels[status.status]||status.status}</b></div>{status.license_id&&<div><span>License</span><b>{status.license_id}</b></div>}{status.expires_at&&<div><span>Expiration</span><b>{new Date(status.expires_at*1000).toLocaleString()}</b></div>}</div>
+ {status.status!=="unconfigured"&&status.status!=="invalid_issuer"&&<form className="formGrid formWrap" onSubmit={install}><F l="Signed entitlement" wide><textarea required maxLength={8192} value={token} onChange={e=>setToken(e.target.value)}/></F><div className="formButtons wide"><button className="primary" disabled={busy||!token.trim()}><ShieldCheck size={15}/> {busy?"Verifying…":"Verify and install"}</button></div></form>}</>}
+ </section>
+}
+
 function SettingsPage(){
  const [health,setHealth]=useState<any>(null),[current,setCurrent]=useState(""),[next,setNext]=useState(""),[confirm,setConfirm]=useState(""),[msg,setMsg]=useState("");
  useEffect(()=>{fetch("/health").then(r=>r.json()).then(setHealth).catch(()=>{})},[]);
  async function changePassword(e:FormEvent){e.preventDefault();setMsg("");if(next!==confirm){setMsg("New passwords do not match");return}try{await req("/api/auth/password",{method:"POST",body:JSON.stringify({current_password:current,new_password:next})});setCurrent("");setNext("");setConfirm("");setMsg("Password changed")}catch(e:any){setMsg(e.message)}}
  return <div className="stack">
   <section className="panel"><h3>Server</h3><div className="settingsRows"><div><span>API status</span><b>{health?.status||"Checking..."}</b></div><div><span>Version</span><b>{health?.version||"—"}</b></div><div><span>Primary database</span><b>{health?.database||"—"}</b></div><div><span>Runtime</span><b>Go control plane + Go worker</b></div></div></section>
+  <InstallationProtection/>
   <section className="panel"><h3>Administrator password</h3><p>Rotate the local administrator password. Use SSO/MFA when identity federation is added.</p><form className="formGrid formWrap" onSubmit={changePassword}><F l="Current password"><input type="password" value={current} onChange={e=>setCurrent(e.target.value)}/></F><div></div><F l="New password"><input type="password" minLength={12} value={next} onChange={e=>setNext(e.target.value)}/></F><F l="Confirm new password"><input type="password" minLength={12} value={confirm} onChange={e=>setConfirm(e.target.value)}/></F><div className="formButtons wide"><button className="primary"><KeyRound size={15}/> Change password</button>{msg&&<span className="savedText">{msg}</span>}</div></form></section>
   <section className="panel"><h3>Security posture</h3><div className="tagCloud">{["Authenticated admin API","Argon2id passwords","Audit events","Secure cookies","Exact-origin CORS","LDAPS / StartTLS","Non-root containers","Dependency scans","Secret scans","Isolated imaging node"].map(x=><span key={x}>{x}</span>)}</div></section>
  </div>
