@@ -57,6 +57,12 @@ var complianceControls = []complianceControl{
 	{"payment","Payment environment scope","Identify cardholder data boundaries, segmentation and controls; avoid storing payment data in images.","manual"},
 	{"accessibility","Accessibility review","Document applicable accessibility testing and remediation against the required standard.","manual"},
 	{"federal-data","Government data classification","Identify CUI, CJI, federal tax information or other restricted data and contract-specific obligations.","manual"},
+	{"media-sanitization","Media sanitization evidence","Document media type, data sensitivity, approved sanitization technique, verification, disposition and chain of custody. Reimaging alone is not proof of sanitization.","manual"},
+	{"tax-data","Federal tax information safeguards","Confirm applicable IRS safeguards, authorized data access, incident escalation and handling of tax information in media and backups.","manual"},
+	{"state-cloud","State and local cloud assurance","Record the applicable jurisdiction and contract, exact cloud offering, scope of independent verification and monitoring obligations.","manual"},
+	{"pupil-rights","Pupil rights and parental notices","Review applicability to protected student surveys, notices, consent and opt-out procedures; avoid collecting student survey data in imaging records.","manual"},
+	{"consumer-rights","Consumer privacy requests","Review applicable state privacy rights, identity verification, deletion, opt-out and retention procedures.","manual"},
+	{"critical-operations","Critical infrastructure resilience","Review network segmentation, MFA, incident readiness, asset inventory and operational recovery drills.","manual"},
 }
 var complianceProfiles = []complianceProfile{
 	{"soc2","SOC 2","Service organization trust services readiness","https://www.aicpa-cima.com/resources/download/get-description-criteria-for-your-organizations-soc-2-r-report",[]string{"secure-origin","worker-auth","audit-activity","image-integrity","access-review","risk","backup","incident","change","vendors","privacy","retention","encryption"}},
@@ -76,6 +82,12 @@ var complianceProfiles = []complianceProfile{
 	{"section508","Section 508","US federal ICT accessibility readiness","https://www.section508.gov/",[]string{"accessibility","authorization","risk"}},
 	{"fips","FIPS 140-3","Validated cryptographic module review","https://csrc.nist.gov/pubs/fips/140-3/final",[]string{"encryption","authorization","federal-data"}},
 	{"nistcsf","NIST CSF","Cybersecurity risk management","https://www.nist.gov/cyberframework",[]string{"risk","access-review","audit-activity","change","incident","backup","vendors"}},
+	{"nist88","NIST SP 800-88","Media sanitization and endpoint disposal readiness","https://csrc.nist.gov/pubs/sp/800/88/r2/final",[]string{"media-sanitization","physical","retention","access-review","audit-activity"}},
+	{"irs1075","IRS Publication 1075","Federal tax information safeguards for agencies","https://www.irs.gov/privacy-disclosure/encryption-requirements-of-publication-1075",[]string{"tax-data","federal-data","access-review","encryption","audit-activity","incident","physical","media-sanitization","authorization"}},
+	{"govramp","GovRAMP","State, local and education cloud assurance readiness","https://govramp.org/government-cloud-security",[]string{"state-cloud","risk","access-review","audit-activity","encryption","incident","backup","change","authorization","vendors"}},
+	{"ppra","PPRA","Student and parental rights in applicable education programs","https://studentprivacy.ed.gov/topic/protection-pupil-rights-amendment-ppra",[]string{"pupil-rights","privacy","education","retention","training"}},
+	{"ccpa","CCPA / CPRA","California consumer privacy law where applicable","https://www.cppa.ca.gov/regulations/consumer_privacy_act.html",[]string{"consumer-rights","privacy","risk","retention","vendors","access-review","authorization"}},
+	{"cisa-cpg","CISA Cybersecurity Performance Goals","Voluntary critical infrastructure cybersecurity readiness","https://www.cisa.gov/cross-sector-cybersecurity-performance-goals",[]string{"critical-operations","worker-auth","secure-origin","access-review","backup","incident","change","training"}},
 }
 type liveComplianceCheck struct {
 	Status string `json:"status"`
