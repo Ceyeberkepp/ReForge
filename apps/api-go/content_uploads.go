@@ -65,7 +65,7 @@ func firstFilePart(r *http.Request) (*multipart.Part,error) {
 }
 
 func (a *App) streamUpload(w http.ResponseWriter,r *http.Request,kind,id string) (string,string,int64,bool) {
-	if !a.requireAdminPermission(w,r,"admin.pxe"){return "","",0,false}
+	if !a.requireAdminPermission(w,r,uploadPermission(kind)){return "","",0,false}
 	if err:=a.ensureContentRoot();err!=nil{uploadStorageError(w,err);return "","",0,false}
 	r.Body=http.MaxBytesReader(w,r.Body,maxUploadBytes+(1<<20))
 	part,err:=firstFilePart(r)
@@ -130,7 +130,7 @@ func (a *App) uploadISO(w http.ResponseWriter,r *http.Request){
 
 func (a *App) listDrivers(w http.ResponseWriter,r *http.Request){var rows []DriverPack;if err:=a.db.Order("vendor,model,name").Find(&rows).Error;err!=nil{writeJSON(w,503,map[string]string{"detail":"driver catalog unavailable"});return};for i:=range rows{rows[i].FileStatus=contentFileState(rows[i].PackagePath)};writeJSON(w,200,rows)}
 func (a *App) saveDriver(w http.ResponseWriter,r *http.Request){
-	if !a.requireAdminPermission(w,r,"admin.pxe"){return}
+	if !a.requireAdminPermission(w,r,"drivers.write"){return}
 	var row DriverPack
 	if decodeJSON(r,&row)!=nil||strings.TrimSpace(row.Name)==""{writeJSON(w,400,map[string]string{"detail":"name is required"});return}
 	if id:=chi.URLParam(r,"id");id!=""{row.ID=id}else{row.ID=uuid.NewString();row.CreatedAt=time.Now().UTC()}

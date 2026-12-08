@@ -1,11 +1,17 @@
 # ReForge
 
+<img src="apps/web/public/reforge-logo.svg" width="88" alt="ReForge logo" />
+
 ReForge is a modern endpoint imaging, reimaging, PXE deployment and device-management platform. It combines the deployment workflow people remember from Microsoft WDS/MDT with FOG-style flexibility and a cleaner administration experience.
 
 ## Support and knowledge base
 
 - **[ReForge Support Guide](docs/REFORGE-SUPPORT-GUIDE.md)** — installation, updates, architecture, PXE, content storage, RBAC, directory services, logs, and support triage.
 - **[ReForge Knowledge Base](docs/kb/README.md)** — step-by-step articles for web access, PXE/DHCP, PXE authentication, content uploads, imaging workflows, host identity, directory services, database/container troubleshooting, and support-data collection.
+
+## Compliance and access control
+
+ReForge includes a readiness review center with selected automatic configuration and catalog checks, profile-specific manual evidence, and role-controlled access. It does not certify compliance or replace a formal audit. See [Compliance and permissions](docs/COMPLIANCE-AND-PERMISSIONS.md).
 
 ## Architecture
 

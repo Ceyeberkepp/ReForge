@@ -15,6 +15,11 @@ import (
 var allPermissions = []string{
 	"pxe.login","pxe.install","pxe.capture","pxe.iso","pxe.gold","pxe.clone","pxe.diagnostics",
 	"admin.users","admin.groups","admin.pxe","admin.branding",
+	"dashboard.read","images.read","images.write","images.delete","isos.read","isos.write","isos.delete",
+	"clones.read","clones.write","clones.delete","drivers.read","drivers.write","drivers.delete",
+	"software.read","software.write","software.delete","hosts.read","hosts.write","hosts.delete",
+	"departments.read","departments.write","departments.delete","deployments.read","deployments.create","deployments.control",
+	"directory.read","directory.write","pxe.settings.read","pxe.settings.write","audit.read","installation.manage","compliance.read","compliance.review",
 }
 
 func groupDTO(g UserGroup) UserGroupDTO {
@@ -34,7 +39,7 @@ func (a *App) userPermissions(u *User) map[string]bool {
 			for _, p := range g.Permissions.Values() { out[p]=true }
 		}
 	}
-	return out
+	return expandPermissions(out)
 }
 
 func (a *App) hasPermission(u *User, permission string) bool {
@@ -58,6 +63,7 @@ func (a *App) listAdminUsers(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *App) saveAdminUser(w http.ResponseWriter, r *http.Request) {
+	if !a.requireFullAdmin(w,r) { return }
 	if !a.requireAdminPermission(w,r,"admin.users") { return }
 	var input struct {
 		Username string `json:"username"`
@@ -69,7 +75,9 @@ func (a *App) saveAdminUser(w http.ResponseWriter, r *http.Request) {
 	if decodeJSON(r,&input) != nil || strings.TrimSpace(input.Username)=="" {
 		writeJSON(w,400,map[string]string{"detail":"username is required"}); return
 	}
+	if input.Role!="" && input.Role!="user" && input.Role!="admin" { writeJSON(w,400,map[string]string{"detail":"invalid role"}); return }
 	id := chi.URLParam(r,"id")
+	if actor:=a.currentUser(r); actor!=nil && actor.ID==id && (input.Disabled || input.Role!="admin") { writeJSON(w,400,map[string]string{"detail":"cannot disable or demote your own administrator account"}); return }
 	if id == "" {
 		if len(input.Password) < 12 { writeJSON(w,400,map[string]string{"detail":"password must be at least 12 characters"}); return }
 		u := User{ID:uuid.NewString(),Username:strings.TrimSpace(input.Username),PasswordHash:hashPassword(input.Password),Role:input.Role,GroupID:input.GroupID,Disabled:input.Disabled,CreatedAt:time.Now().UTC()}
@@ -91,6 +99,7 @@ func (a *App) saveAdminUser(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *App) deleteAdminUser(w http.ResponseWriter, r *http.Request) {
+	if !a.requireFullAdmin(w,r) { return }
 	if !a.requireAdminPermission(w,r,"admin.users") { return }
 	id:=chi.URLParam(r,"id")
 	u:=a.currentUser(r)
@@ -111,21 +120,23 @@ func (a *App) listGroups(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *App) saveGroup(w http.ResponseWriter, r *http.Request) {
+	if !a.requireFullAdmin(w,r) { return }
 	if !a.requireAdminPermission(w,r,"admin.groups") { return }
 	var input UserGroupDTO
 	if decodeJSON(r,&input)!=nil || strings.TrimSpace(input.Name)=="" { writeJSON(w,400,map[string]string{"detail":"group name is required"}); return }
 	id:=chi.URLParam(r,"id")
 	if id=="" { id=uuid.NewString() }
 	valid:=map[string]bool{}; for _,p:=range allPermissions {valid[p]=true}
-	perms:=[]string{}; for _,p:=range input.Permissions {if valid[p] {perms=append(perms,p)}}
+	perms:=[]string{}; seen:=map[string]bool{}; for _,p:=range input.Permissions {if !valid[p] {writeJSON(w,400,map[string]string{"detail":"unknown permission"});return};if !seen[p] {perms=append(perms,p);seen[p]=true}}
 	g:=UserGroup{ID:id,Name:strings.TrimSpace(input.Name),Description:input.Description,Permissions:list(perms),CreatedAt:time.Now().UTC()}
-	if id!=input.ID && input.ID!="" { g.CreatedAt=input.CreatedAt }
+	if chi.URLParam(r,"id")!="" { var existing UserGroup; if a.db.First(&existing,"id = ?",id).Error!=nil { writeJSON(w,404,map[string]string{"detail":"group not found"}); return }; g.CreatedAt=existing.CreatedAt }
 	if a.db.Save(&g).Error!=nil { writeJSON(w,409,map[string]string{"detail":"group could not be saved"}); return }
 	a.audit(r,"save","group",g.ID,true,"")
 	writeJSON(w,200,groupDTO(g))
 }
 
 func (a *App) deleteGroup(w http.ResponseWriter, r *http.Request) {
+	if !a.requireFullAdmin(w,r) { return }
 	if !a.requireAdminPermission(w,r,"admin.groups") { return }
 	id:=chi.URLParam(r,"id")
 	var count int64; a.db.Model(&User{}).Where("group_id = ?",id).Count(&count)
@@ -138,21 +149,21 @@ func (a *App) deleteGroup(w http.ResponseWriter, r *http.Request) {
 
 func (a *App) listISOs(w http.ResponseWriter,r *http.Request){var rows []ISOImage;if err:=a.db.Order("created_at desc").Find(&rows).Error;err!=nil{writeJSON(w,503,map[string]string{"detail":"ISO catalog unavailable"});return};for i:=range rows{rows[i].FileStatus=contentFileState(rows[i].SourcePath)};writeJSON(w,200,rows)}
 func (a *App) saveISO(w http.ResponseWriter,r *http.Request){
-	if !a.requireAdminPermission(w,r,"admin.pxe"){return}
+	if !a.requireAdminPermission(w,r,"isos.write"){return}
 	var row ISOImage;if decodeJSON(r,&row)!=nil||strings.TrimSpace(row.Name)==""{writeJSON(w,400,map[string]string{"detail":"name is required"});return}
 	if id:=chi.URLParam(r,"id");id!=""{row.ID=id}else{row.ID=uuid.NewString();row.CreatedAt=time.Now().UTC()}
 	if row.Architecture==""{row.Architecture="x86_64"};if a.db.Save(&row).Error!=nil{writeJSON(w,409,map[string]string{"detail":"ISO could not be saved"});return};a.audit(r,"save","iso",row.ID,true,"");writeJSON(w,200,row)
 }
-func (a *App) deleteISO(w http.ResponseWriter,r *http.Request){if !a.requireAdminPermission(w,r,"admin.pxe"){return};id:=chi.URLParam(r,"id");err:=a.db.Delete(&ISOImage{},"id = ?",id).Error;a.audit(r,"delete","iso",id,err==nil,"");if err!=nil{writeJSON(w,400,map[string]string{"detail":"delete failed"});return};w.WriteHeader(204)}
+func (a *App) deleteISO(w http.ResponseWriter,r *http.Request){if !a.requireAdminPermission(w,r,"isos.delete"){return};id:=chi.URLParam(r,"id");err:=a.db.Delete(&ISOImage{},"id = ?",id).Error;a.audit(r,"delete","iso",id,err==nil,"");if err!=nil{writeJSON(w,400,map[string]string{"detail":"delete failed"});return};w.WriteHeader(204)}
 
 func (a *App) listClones(w http.ResponseWriter,r *http.Request){var rows []CloneImage;a.db.Order("created_at desc").Find(&rows);writeJSON(w,200,rows)}
 func (a *App) saveClone(w http.ResponseWriter,r *http.Request){
-	if !a.requireAdminPermission(w,r,"admin.pxe"){return}
+	if !a.requireAdminPermission(w,r,"clones.write"){return}
 	var row CloneImage;if decodeJSON(r,&row)!=nil||strings.TrimSpace(row.Name)==""{writeJSON(w,400,map[string]string{"detail":"name is required"});return}
 	if id:=chi.URLParam(r,"id");id!=""{row.ID=id}else{row.ID=uuid.NewString();row.CreatedAt=time.Now().UTC()}
 	if a.db.Save(&row).Error!=nil{writeJSON(w,409,map[string]string{"detail":"clone image could not be saved"});return};a.audit(r,"save","clone-image",row.ID,true,"");writeJSON(w,200,row)
 }
-func (a *App) deleteClone(w http.ResponseWriter,r *http.Request){if !a.requireAdminPermission(w,r,"admin.pxe"){return};id:=chi.URLParam(r,"id");err:=a.db.Delete(&CloneImage{},"id = ?",id).Error;a.audit(r,"delete","clone-image",id,err==nil,"");if err!=nil{writeJSON(w,400,map[string]string{"detail":"delete failed"});return};w.WriteHeader(204)}
+func (a *App) deleteClone(w http.ResponseWriter,r *http.Request){if !a.requireAdminPermission(w,r,"clones.delete"){return};id:=chi.URLParam(r,"id");err:=a.db.Delete(&CloneImage{},"id = ?",id).Error;a.audit(r,"delete","clone-image",id,err==nil,"");if err!=nil{writeJSON(w,400,map[string]string{"detail":"delete failed"});return};w.WriteHeader(204)}
 
 func (a *App) uploadBrandingAsset(w http.ResponseWriter,r *http.Request){
 	if !a.requireAdminPermission(w,r,"admin.branding"){return}
@@ -169,7 +180,7 @@ func (a *App) uploadBrandingAsset(w http.ResponseWriter,r *http.Request){
 
 func (a *App) getBrandingAsset(w http.ResponseWriter,r *http.Request){
 	kind:=chi.URLParam(r,"kind");var row BrandingAsset
-	if a.db.First(&row,"id = ?",kind).Error!=nil{http.NotFound(w,r);return}
+	if a.db.First(&row,"id = ?",kind).Error!=nil{if kind=="logo"{w.Header().Set("Content-Type","image/svg+xml");w.Write(defaultReforgeLogo);return};http.NotFound(w,r);return}
 	w.Header().Set("Content-Type",row.ContentType);w.Header().Set("Cache-Control","public, max-age=60");w.Write(row.Data)
 }
 

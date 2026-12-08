@@ -62,7 +62,7 @@ func (a *App) login(w http.ResponseWriter, r *http.Request) {
 		MaxAge:   43200,
 	})
 	a.audit(r, "login", "session", s.Token[:8], true, "")
-	writeJSON(w, 200, map[string]any{"username": u.Username, "role": u.Role})
+	writeJSON(w, 200, map[string]any{"username": u.Username, "role": u.Role, "permissions": a.userPermissions(u)})
 }
 
 func (a *App) logout(w http.ResponseWriter, r *http.Request) {
@@ -107,11 +107,20 @@ func (a *App) dashboard(w http.ResponseWriter, r *http.Request) {
 		if err:=a.db.Model(model).Count(&n).Error;err!=nil{writeJSON(w,503,map[string]string{"detail":"dashboard inventory unavailable"});return}
 		result[key]=n
 	}
-	for _,status:=range []string{"queued","running","waiting"}{
+	for _,status:=range []string{"queued","running","waiting","completed","succeeded","failed","canceled"}{
 		var n int64
 		if err:=a.db.Model(&DeploymentJob{}).Where("status = ?",status).Count(&n).Error;err!=nil{writeJSON(w,503,map[string]string{"detail":"deployment queue unavailable"});return}
 		result[status+"_deployments"]=n
 	}
+	var gold []GoldImage
+	if err:=a.db.Find(&gold).Error;err!=nil{writeJSON(w,503,map[string]string{"detail":"gold image health unavailable"});return}
+	ready,missing:=0,0
+	for _,i:=range gold {
+		if contentFileState(i.ImagePath)!="stored" {missing++;continue}
+		if validateQueueImage(a.cfg.ContentRoot,i)==nil {ready++}
+	}
+	result["images_ready"]=ready
+	result["images_missing"]=missing
 	writeJSON(w,200,result)
 }
 
@@ -516,7 +525,7 @@ func (a *App) listDeployments(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *App) createDeployment(w http.ResponseWriter, r *http.Request) {
-	if !a.requireAdminPermission(w, r, "pxe.install") { return }
+	if !a.requireAdminPermission(w, r, "deployments.create") { return }
 	var input DeploymentDTO
 	if json.NewDecoder(r.Body).Decode(&input) != nil || input.HostID == "" || input.ImageID == "" {
 		writeJSON(w, 400, map[string]string{"detail": "host and image are required"})
@@ -550,7 +559,7 @@ func (a *App) createDeployment(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *App) deploymentAction(w http.ResponseWriter, r *http.Request) {
-	if !a.requireAdminPermission(w, r, "pxe.install") { return }
+	if !a.requireAdminPermission(w, r, "deployments.control") { return }
 	id := chi.URLParam(r, "id")
 	action := chi.URLParam(r, "action")
 	var row DeploymentJob

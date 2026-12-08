@@ -38,7 +38,7 @@ func validateBatchHosts(ids []string) error {
 // Each endpoint receives a separate deployment job. Insertion is atomic:
 // a failed batch cannot leave a subset of selected endpoints queued.
 func (a *App) createDeploymentBatch(w http.ResponseWriter, r *http.Request) {
-	if !a.requireAdminPermission(w, r, "pxe.install") { return }
+	if !a.requireAdminPermission(w, r, "deployments.create") { return }
 	var input batchDeploymentInput
 	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 65536))
 	decoder.DisallowUnknownFields()

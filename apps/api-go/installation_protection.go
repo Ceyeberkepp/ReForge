@@ -143,7 +143,7 @@ func protectionStatus(root, identity, encodedKey string, now time.Time) installa
 }
 
 func (a *App) installationProtection(w http.ResponseWriter, r *http.Request) {
-	if !a.requireAdminPermission(w, r, "admin.users") { return }
+	if !a.requireAdminPermission(w, r, "installation.manage") { return }
 	identity, err := installationIdentity(a.cfg.ContentRoot)
 	if err != nil { writeJSON(w, 500, map[string]string{"detail":"Installation identity unavailable; check persistent storage"}); return }
 	w.Header().Set("Cache-Control","no-store")
@@ -151,7 +151,7 @@ func (a *App) installationProtection(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *App) installEntitlement(w http.ResponseWriter, r *http.Request) {
-	if !a.requireAdminPermission(w, r, "admin.users") { return }
+	if !a.requireAdminPermission(w, r, "installation.manage") { return }
 	r.Body = http.MaxBytesReader(w, r.Body, entitlementLimit*2)
 	var input struct { Token string `json:"token"` }
 	if err := decodeJSON(r, &input); err != nil { writeJSON(w, 400, map[string]string{"detail":"Invalid entitlement request"}); return }
