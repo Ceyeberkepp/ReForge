@@ -209,3 +209,64 @@ input[type="range"]{min-height:42px}
 :root[data-theme="dark"] .opsStates b{color:#e1eaf6}:root[data-theme="dark"] .opsStates>div,:root[data-theme="dark"] .opsLibrary>button,:root[data-theme="dark"] .opsActions button{border-color:#2d3a4b}
 @media(max-width:1200px){.opsMain{grid-template-columns:1fr}.opsKpis{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:700px){.opsHero{align-items:flex-start;flex-direction:column;padding:18px}.opsHero h2{font-size:24px}.opsKpis{gap:8px}.opsKpi{padding:12px!important}.opsKpi strong{font-size:27px}.opsStates{grid-template-columns:repeat(2,minmax(0,1fr))}.opsActions{grid-template-columns:1fr}.opsDashboard .sectionHead{flex-wrap:wrap}.opsDashboard .panel{padding:14px}}
+
+/* ReForge identity and operations workspace */
+.reforgeBrandmark{width:42px;height:42px;display:block;object-fit:contain;flex:none;border-radius:10px}
+.loginBrandLarge .reforgeBrandmark{width:56px;height:56px}
+.forgeDash{display:grid;gap:18px}
+.forgeHero{position:relative;isolation:isolate;overflow:hidden;display:flex;align-items:center;justify-content:space-between;gap:24px;background:#102b41;border:1px solid #24475b;border-radius:15px;padding:28px 30px;color:#f6fbff;min-height:165px}
+.forgeHero>div{z-index:1;max-width:660px}
+.forgeHero h2{font-size:32px;letter-spacing:-.8px;margin:9px 0 5px;color:#f6fbff;font-weight:730}
+.forgeHero p{color:#b9d4df;font-size:14px;line-height:1.55;margin:0 0 15px}
+.forgeHero small{color:#91b7c6;font-size:11px}
+.forgeEyebrow{font-size:11px;letter-spacing:.7px;text-transform:uppercase;font-weight:720;color:#81ded6;display:flex;align-items:center;gap:7px}
+.forgeHeroLogo{position:absolute;width:260px;height:260px;right:6%;top:-46px;opacity:.17;z-index:-1;transform:rotate(-12deg)}
+.forgeHero .primary{flex:none;background:#188f88;border-color:#43bcb4;color:white;font-weight:750}
+.forgeMetrics{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px}
+.forgeMetric{color:inherit;display:grid;gap:10px;text-align:left;min-width:0;padding:18px!important}
+.forgeMetric>div{display:flex;align-items:center;justify-content:space-between;gap:10px;font-size:12px;font-weight:700}
+.forgeMetricIcon{display:grid;place-items:center;background:#dff5f0;color:#147e76;width:38px;height:38px;border-radius:9px;flex:none}
+.forgeMetric strong{font-size:34px;letter-spacing:-1.5px;font-weight:730;font-variant-numeric:tabular-nums}
+.forgeMetric small,.forgeCatalog small,.forgeAttention small,.forgeActions small{color:#788698;font-size:11px;line-height:1.4}
+.forgeMetric:disabled,.forgeAttention button:disabled,.forgeCatalog button:disabled{cursor:default}
+.forgeMetric:not(:disabled):hover,.forgeActions button:hover{border-color:#36a69e}
+.forgeDashboardGrid{display:grid;grid-template-columns:minmax(0,1.85fr) minmax(260px,1fr);gap:18px;align-items:start}
+.forgeSide{display:grid;gap:18px}
+.forgeCount{white-space:nowrap;font-size:11px;border:1px solid #8ca6b14d;border-radius:20px;padding:5px 10px}
+.forgeBar{display:flex;height:16px;gap:3px;border-radius:7px;overflow:hidden;background:#a4b7c21f;margin:22px 0 17px}
+.forgeBar span{min-width:3px}.forgeBar .forgeEmptyBar{flex:1}
+.forgeLegend{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:9px 24px;margin-bottom:27px}
+.forgeLegend>div{display:grid;grid-template-columns:9px 1fr auto;gap:7px;align-items:center;font-size:12px}
+.forgeLegend i{width:8px;height:8px;border-radius:2px}.forgeLegend strong{font-variant-numeric:tabular-nums}
+.forgeSubhead{display:flex;justify-content:space-between;align-items:center;gap:12px;border-top:1px solid #9aafbe33;padding-top:18px}.forgeSubhead h4{margin:0;font-size:14px}
+.forgeAttention>button,.forgeCatalog>button{display:flex;align-items:center;gap:11px;background:none;color:inherit;border:0;border-bottom:1px solid #9aafbe33;text-align:left;padding:15px 0;width:100%}
+.forgeAttention>button:last-child,.forgeCatalog>button:last-child{border-bottom:0;padding-bottom:4px}
+.forgeAttention>button>div,.forgeCatalog>button>span{flex:1}.forgeAttention>button b,.forgeAttention>button small{display:block}.forgeAttention>button strong,.forgeCatalog>button b{font-size:20px;font-variant-numeric:tabular-nums}
+.forgeSignal{width:9px;height:9px;border-radius:50%;flex:none}.forgeSignal.ok{background:#29a775}.forgeSignal.warn{background:#d79b40}.forgeSignal.bad{background:#dc6262}
+.forgeCatalog svg{color:#229f96;flex:none}
+.forgeActions{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:12px;margin-top:15px}
+.forgeActions button{display:grid;gap:7px;padding:15px;border:1px solid #9aafbe55;background:none;color:inherit;border-radius:10px;text-align:left;overflow-wrap:anywhere}
+.forgeActions button svg{color:#229f96}
+.complianceHero{display:flex;align-items:flex-start;justify-content:space-between;gap:18px}
+.complianceHero h3{display:flex;align-items:center;gap:9px}.complianceHero h3 svg{color:#229f96}
+.complianceHero p{max-width:740px;font-size:13px}.complianceHero small{font-size:11px;color:#788698}
+.complianceLayout{display:grid;grid-template-columns:250px minmax(0,1fr);align-items:start;gap:16px}
+.complianceProfiles>button{display:block;width:100%;border:1px solid transparent;background:none;color:inherit;border-radius:8px;padding:11px;text-align:left;margin-top:4px}
+.complianceProfiles>button.active{background:#209c9418;border-color:#209c9466}.complianceProfiles>button:hover{border-color:#209c9466}
+.complianceProfiles b,.complianceProfiles small,.complianceEvidence small,.complianceRow .sectionHead small{display:block}
+.complianceProfiles small,.complianceRow .sectionHead small,.complianceEvidence small{font-size:11px;line-height:1.45;color:#788698;margin-top:4px}
+.complianceCounts{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:10px;margin-top:20px}
+.complianceCounts>div{border:1px solid #9aafbe55;padding:13px;border-radius:9px}.complianceCounts b,.complianceCounts small{display:block}.complianceCounts b{font-size:27px}.complianceCounts small{font-size:11px;margin-top:5px}
+.complianceRows{display:grid;gap:10px;margin-top:15px}.complianceRow{border:1px solid #9aafbe55;border-radius:9px;padding:15px}
+.complianceRow p{font-size:13px;margin:10px 0}.complianceRow .secondary{margin-top:10px}.complianceStatus{font-size:11px;font-weight:700;padding:5px 9px;border:1px solid #9aafbe66;border-radius:20px;white-space:nowrap}
+.complianceStatus.pass,.complianceStatus.reviewed{color:#16814a;border-color:#319c6f66;background:#319c6f12}.complianceStatus.gap{color:#c24949;background:#d7585812;border-color:#d7585866}.complianceStatus.pending,.complianceStatus.unknown{color:#ad7626;background:#d49a4012;border-color:#d49a4066}
+.complianceEvidence{background:#9aafbe18;border-radius:6px;display:block;padding:10px;font-size:12px;overflow-wrap:anywhere;white-space:pre-wrap}
+:root[data-theme="dark"] .forgeMetricIcon{background:#184b4b;color:#8dded8}
+:root[data-theme="dark"] .complianceStatus.pass,:root[data-theme="dark"] .complianceStatus.reviewed{color:#72dca3}
+:root[data-theme="dark"] .complianceStatus.gap{color:#ff9e9e}
+:root[data-theme="dark"] .complianceStatus.pending,:root[data-theme="dark"] .complianceStatus.unknown{color:#f0c37d}
+@media(max-width:1280px){.forgeDashboardGrid{grid-template-columns:1fr}.forgeSide{grid-template-columns:repeat(2,minmax(0,1fr))}.forgeActions{grid-template-columns:repeat(3,minmax(0,1fr))}.forgeMetrics{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:820px){.complianceLayout{grid-template-columns:1fr}.complianceProfiles{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}.complianceProfiles h3,.complianceProfiles p{grid-column:1/-1}.complianceCounts{grid-template-columns:repeat(2,minmax(0,1fr))}.complianceHero{flex-wrap:wrap}.forgeHero{flex-wrap:wrap}.forgeLegend{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:575px){.forgeHero{padding:18px}.forgeHero h2{font-size:25px}.forgeSide{grid-template-columns:1fr}.forgeActions{grid-template-columns:repeat(2,minmax(0,1fr))}.forgeMetrics{gap:8px}.forgeMetric{padding:11px!important}.forgeMetric strong{font-size:28px}.forgeMetricIcon{width:30px;height:30px}.complianceRow .sectionHead{flex-wrap:wrap}}
+
+.permissionSections{display:grid;gap:10px;max-height:390px;overflow:auto}.permissionSections fieldset{border:1px solid #9aafbe55;border-radius:8px;padding:10px;margin:0;min-width:0}.permissionSections legend{text-transform:capitalize;font-size:12px;font-weight:700;padding:0 5px}.permissionSections .permissionGrid{margin:0}

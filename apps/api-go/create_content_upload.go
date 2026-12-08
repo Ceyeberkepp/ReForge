@@ -16,7 +16,7 @@ import (
 // Multipart clients send a small metadata field first, then the file.
 func (a *App) createContentUpload(kind string) http.HandlerFunc {
 	return func(w http.ResponseWriter,r *http.Request) {
-		if !a.requireAdminPermission(w,r,"admin.pxe"){return}
+		if !a.requireAdminPermission(w,r,uploadPermission(kind)){return}
 		r.Body=http.MaxBytesReader(w,r.Body,maxUploadBytes+(1<<20))
 		mr,err:=r.MultipartReader()
 		if err!=nil{writeJSON(w,400,map[string]string{"detail":"multipart upload required"});return}

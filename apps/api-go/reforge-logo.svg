@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128" role="img" aria-label="ReForge">
+  <rect x="2" y="2" width="124" height="124" rx="27" fill="#102b41"/>
+  <path d="M25 25H77L102 46V66L83 83L105 103H75L48 76V103H25Z" fill="#e8f6ff"/>
+  <path d="M48 45V61H73L82 53L73 45Z" fill="#102b41"/>
+  <path d="M48 76L71 76L97 103H75Z" fill="#32c7bc"/>
+  <path d="M25 25H77L102 46V51L75 32H25Z" fill="#32c7bc"/>
+</svg>
