@@ -39,6 +39,8 @@ func (a *App) createContentUpload(kind string) http.HandlerFunc {
 		switch v:=row.(type){
 		case *GoldImage:
 			name=v.Name;v.ID=id;v.CreatedAt=now
+			// Uploaded bytes require a separate generalization attestation.
+			v.SysprepReady=false
 			if v.Architecture==""{v.Architecture="x86_64"};if v.ImageVersion==""{v.ImageVersion="1.0"}
 		case *ISOImage:
 			name=v.Name;v.ID=id;v.CreatedAt=now;if v.Architecture==""{v.Architecture="x86_64"}
