@@ -2,7 +2,7 @@
 
 ## Scope
 
-The Compliance Center provides selected readiness checks for 17 profiles including SOC 2, GDPR, HIPAA/HITECH, NIST SP 800-53/FISMA, SP 800-171, CMMC, FedRAMP, CJIS, FERPA, COPPA, CIPA, ISO/IEC 27001, PCI DSS, GLBA, Section 508, FIPS 140-3 and NIST CSF. The official reference for each is linked in the interface. These are not exhaustive control catalogs, legal determinations, certifications or authorizations. Confirm applicable contracts, jurisdictions and versions with the responsible organization.
+The Compliance Center provides selected readiness checks for 23 profiles including SOC 2, GDPR, HIPAA/HITECH, NIST SP 800-53/FISMA, SP 800-171, CMMC, FedRAMP, CJIS, FERPA, COPPA, CIPA, ISO/IEC 27001, PCI DSS, GLBA, Section 508, FIPS 140-3, NIST CSF, NIST SP 800-88, IRS Publication 1075, GovRAMP, PPRA, CCPA/CPRA and CISA Cybersecurity Performance Goals. The official reference for each is linked in the interface. These are not exhaustive control catalogs, legal determinations, certifications or authorizations. Confirm applicable contracts, jurisdictions and versions with the responsible organization.
 
 Automatic checks inspect configuration (configured HTTPS origin, worker token length, LDAP transport policy), recent audit event existence, and gold image storage and checksum metadata. They do not verify external HTTPS, token entropy, full audit coverage, actual encryption or rehash every image. Unknown/failed queries must not be regarded as passes.
 
