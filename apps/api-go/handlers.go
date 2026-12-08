@@ -62,7 +62,7 @@ func (a *App) login(w http.ResponseWriter, r *http.Request) {
 		MaxAge:   43200,
 	})
 	a.audit(r, "login", "session", s.Token[:8], true, "")
-	writeJSON(w, 200, map[string]any{"username": u.Username, "role": u.Role, "permissions": a.userPermissions(u)})
+	writeJSON(w, 200, map[string]any{"username": u.Username, "role": u.Role})
 }
 
 func (a *App) logout(w http.ResponseWriter, r *http.Request) {
