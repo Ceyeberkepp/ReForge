@@ -41,3 +41,18 @@ func TestDownloadJobImageIntegrity(t *testing.T){
   }
  }
 }
+
+func TestDownloadRejectsDotSegments(t *testing.T) {
+ srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter,r *http.Request){
+  t.Error("invalid job ID reached server")
+  w.WriteHeader(http.StatusBadRequest)
+ }))
+ defer srv.Close()
+ for _, id := range []string{".",".."} {
+  target := filepath.Join(t.TempDir(),"image")
+  if err := downloadJobImageWithClient(srv.Client(),srv.URL,id,strings.Repeat("x",32),strings.Repeat("a",64),target); err == nil {
+   t.Fatal("accepted dot segment")
+  }
+  if _,err := os.Stat(target); !os.IsNotExist(err) { t.Fatal("unexpected output") }
+ }
+}
