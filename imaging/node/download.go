@@ -24,7 +24,7 @@ func downloadJobImageWithClient(client *http.Client,base, jobID, token, expected
  if err!=nil||u.Scheme!="https"||u.Host==""||u.User!=nil||u.RawQuery!=""||u.Fragment!="" {
   return errors.New("image download requires a valid HTTPS API URL")
  }
- if len(token)<32||jobID==""||strings.ContainsAny(jobID,"/\\")||target=="" {
+ if len(token)<32||jobID==""||jobID=="."||jobID==".."||strings.ContainsAny(jobID,"/\\")||target=="" {
   return errors.New("job ID, worker token and destination are required")
  }
  if len(expected)!=64 {return errors.New("expected SHA-256 is required")}
