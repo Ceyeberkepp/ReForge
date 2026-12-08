@@ -83,7 +83,7 @@ func (a *App) logout(w http.ResponseWriter, r *http.Request) {
 
 func (a *App) me(w http.ResponseWriter, r *http.Request) {
 	u := a.currentUser(r)
-	writeJSON(w, 200, map[string]any{"username": u.Username, "role": u.Role})
+	writeJSON(w, 200, map[string]any{"username": u.Username, "role": u.Role, "permissions": a.userPermissions(u)})
 }
 
 func (a *App) health(w http.ResponseWriter, r *http.Request) {
