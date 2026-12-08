@@ -68,3 +68,9 @@ func TestUploadStorageMessages(t *testing.T){
 	uploadStorageError(w,os.ErrPermission)
 	if w.Code!=500||!strings.Contains(w.Body.String(),"not writable"){t.Fatal(w.Code,w.Body.String())}
 }
+
+func TestNewUploadInvalidatesSysprepClaim(t *testing.T) {
+ v:=GoldImage{SysprepReady:true,ImagePath:"old",Checksum:"old"}
+ setUploadedGoldBytes(&v,"new","digest")
+ if v.SysprepReady || v.ImagePath!="new" || v.Checksum!="digest" {t.Fatal("new bytes inherited old attestation or metadata")}
+}
