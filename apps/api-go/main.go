@@ -68,6 +68,10 @@ func main() {
 		protected.Delete("/api/content-transfers/{id}", app.cancelContentTransfer)
 		protected.Post("/api/auth/logout", app.logout)
 		protected.Post("/api/auth/password", app.changePassword)
+		protected.Get("/api/auth/mfa", app.mfaStatus)
+		protected.Post("/api/auth/mfa/enroll", app.mfaEnroll)
+		protected.Post("/api/auth/mfa/confirm", app.mfaConfirm)
+		protected.Post("/api/auth/mfa/disable", app.mfaDisable)
 
 		protected.Get("/api/dashboard", app.withPermission("dashboard.read", app.dashboard))
 		protected.Get("/api/installation/protection", app.withPermission("installation.manage", app.installationProtection))

@@ -97,7 +97,7 @@ func (a *App) saveAdminUser(w http.ResponseWriter, r *http.Request) {
 		if len(input.Password)<12 { writeJSON(w,400,map[string]string{"detail":"password must be at least 12 characters"}); return }
 		u.PasswordHash=hashPassword(input.Password)
 	}
-	if a.db.Save(&u).Error != nil { writeJSON(w,400,map[string]string{"detail":"user could not be saved"}); return }
+	if a.db.Model(&User{}).Where("id = ?",u.ID).Updates(map[string]any{"username":u.Username,"display_name":u.DisplayName,"email":u.Email,"role":u.Role,"group_id":u.GroupID,"disabled":u.Disabled,"password_hash":u.PasswordHash}).Error != nil { writeJSON(w,400,map[string]string{"detail":"user could not be saved"}); return }
 	a.audit(r,"save","user",u.ID,true,"")
 	writeJSON(w,200,u)
 }
@@ -190,7 +190,7 @@ func (a *App) getBrandingAsset(w http.ResponseWriter,r *http.Request){
 
 func (a *App) basicPXEUser(r *http.Request) *User {
 	username,password,ok:=r.BasicAuth();if !ok{return nil}
-	var u User;if a.db.First(&u,"username = ? AND disabled = ?",username,false).Error!=nil||!verifyPassword(u.PasswordHash,password){return nil}
+	var u User;if a.db.First(&u,"username = ? AND disabled = ?",username,false).Error!=nil||u.MFAEnabled||!verifyPassword(u.PasswordHash,password){return nil}
 	return &u
 }
 
@@ -391,6 +391,6 @@ func (a *App) pxeUserFromToken(r *http.Request) *User {
 	var t PXEAccessToken
 	if a.db.First(&t,"token = ? AND expires_at > ?",token,time.Now().UTC()).Error!=nil { return nil }
 	var u User
-	if a.db.First(&u,"id = ? AND disabled = ?",t.UserID,false).Error!=nil { return nil }
+	if a.db.First(&u,"id = ? AND disabled = ?",t.UserID,false).Error!=nil||u.MFAEnabled { return nil }
 	return &u
 }
