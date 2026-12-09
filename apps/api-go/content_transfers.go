@@ -1,0 +1,141 @@
+package main
+
+import (
+ "encoding/json"
+ "fmt"
+ "hash/fnv"
+ "io"
+ "mime/multipart"
+ "net/http"
+ "os"
+ "path/filepath"
+ "strconv"
+ "sync"
+ "time"
+
+ "github.com/go-chi/chi/v5"
+ "github.com/google/uuid"
+)
+
+const transferChunkBytes int64 = 16 << 20
+// Creation and quota accounting are serialized, but network IO is not.
+var transferCreationLock sync.Mutex
+var transferStripes [256]sync.Mutex
+
+func transferMutex(id string) *sync.Mutex {
+ h:=fnv.New32a()
+ _,_=h.Write([]byte(id))
+ return &transferStripes[h.Sum32()%uint32(len(transferStripes))]
+}
+
+type contentTransfer struct {
+ Owner string
+ Kind string
+ Name string
+ Size int64
+ Metadata json.RawMessage
+}
+
+func transferError(w http.ResponseWriter, status int, detail string) {
+ writeJSON(w,status,map[string]string{"detail":detail})
+}
+func (a *App) transferRoot() string { return filepath.Join(a.cfg.ContentRoot,".transfers") }
+func (a *App) startContentTransfer(w http.ResponseWriter,r *http.Request) {
+ var t contentTransfer
+ if json.NewDecoder(http.MaxBytesReader(w,r.Body,128<<10)).Decode(&t)!=nil || len(t.Metadata)==0 || len(t.Metadata)>65536 || !json.Valid(t.Metadata) || t.Size<=0 || t.Size>maxUploadBytes || len(t.Name)>160 || !allowedUploadExt(t.Kind,sanitizeUploadName(t.Name)) || uploadPermission(t.Kind)=="" {
+  transferError(w,400,"invalid content transfer metadata, file type or size");return
+ }
+ if !a.requireAdminPermission(w,r,uploadPermission(t.Kind)){return}
+ u:=a.currentUser(r);if u==nil{transferError(w,401,"authentication required");return};t.Owner=u.ID
+ transferCreationLock.Lock();defer transferCreationLock.Unlock()
+ root:=a.transferRoot()
+ if err:=os.MkdirAll(root,0700);err!=nil{uploadStorageError(w,err);return}
+ entries,err:=os.ReadDir(root);if err!=nil{uploadStorageError(w,err);return}
+ // Limit staging sessions globally; expire abandoned sessions after seven days.
+ count:=0
+ for _,e:=range entries{
+  if _,err:=uuid.Parse(e.Name());err!=nil||!e.IsDir(){continue}
+  dir:=filepath.Join(root,e.Name())
+  lock:=transferMutex(e.Name())
+  // Never wait for or remove an active transfer during quota accounting.
+  if lock.TryLock(){
+   info,err:=os.Stat(filepath.Join(dir,"data"))
+   expired:=err==nil&&time.Since(info.ModTime())>7*24*time.Hour
+   removed:=expired&&os.RemoveAll(dir)==nil
+   lock.Unlock()
+   if removed{continue}
+  }
+  count++
+ }
+ if count>=32{transferError(w,429,"too many pending uploads; cancel unused transfers");return}
+ id:=uuid.NewString();dir:=filepath.Join(root,id)
+ if err:=os.Mkdir(dir,0700);err!=nil{uploadStorageError(w,err);return}
+ b,err:=json.Marshal(t);if err==nil{err=os.WriteFile(filepath.Join(dir,"metadata"),b,0600)}
+ if err==nil{err=os.WriteFile(filepath.Join(dir,"data"),nil,0600)}
+ if err!=nil{_ = os.RemoveAll(dir);uploadStorageError(w,err);return}
+ writeJSON(w,201,map[string]any{"id":id,"offset":0,"chunk_size":transferChunkBytes})
+}
+func (a *App) openContentTransfer(w http.ResponseWriter,r *http.Request)(contentTransfer,string,bool){
+ var t contentTransfer
+ id:=chi.URLParam(r,"id");parsed,err:=uuid.Parse(id);if err!=nil||parsed.String()!=id{transferError(w,404,"transfer not found");return t,"",false}
+ dir:=filepath.Join(a.transferRoot(),id)
+ b,err:=os.ReadFile(filepath.Join(dir,"metadata"))
+ if err!=nil||json.Unmarshal(b,&t)!=nil{transferError(w,404,"transfer not found");return t,"",false}
+ u:=a.currentUser(r);if u==nil||u.ID!=t.Owner{transferError(w,404,"transfer not found");return t,"",false}
+ if uploadPermission(t.Kind)==""||!a.requireAdminPermission(w,r,uploadPermission(t.Kind)){return t,"",false}
+ return t,dir,true
+}
+func (a *App) contentTransferStatus(w http.ResponseWriter,r *http.Request){
+ lock:=transferMutex(chi.URLParam(r,"id"));lock.Lock();defer lock.Unlock()
+ t,dir,ok:=a.openContentTransfer(w,r);if !ok{return}
+ info,err:=os.Stat(filepath.Join(dir,"data"));if err!=nil{uploadStorageError(w,err);return}
+ writeJSON(w,200,map[string]any{"offset":info.Size(),"size":t.Size})
+}
+func (a *App) appendContentTransfer(w http.ResponseWriter,r *http.Request){
+ lock:=transferMutex(chi.URLParam(r,"id"));lock.Lock();defer lock.Unlock()
+ t,dir,ok:=a.openContentTransfer(w,r);if !ok{return}
+ offset,err:=strconv.ParseInt(r.Header.Get("Upload-Offset"),10,64)
+ if err!=nil||offset<0{transferError(w,400,"invalid upload offset");return}
+ f,err:=os.OpenFile(filepath.Join(dir,"data"),os.O_WRONLY,0600);if err!=nil{uploadStorageError(w,err);return};defer f.Close()
+ info,err:=f.Stat();if err!=nil{uploadStorageError(w,err);return}
+ if offset!=info.Size(){writeJSON(w,409,map[string]any{"detail":"upload offset changed","offset":info.Size()});return}
+ expected:=min(transferChunkBytes,t.Size-offset)
+ if expected<=0||r.ContentLength!=expected{transferError(w,400,"invalid chunk length");return}
+ if _,err=f.Seek(offset,io.SeekStart);err!=nil{uploadStorageError(w,err);return}
+ r.Body=http.MaxBytesReader(w,r.Body,expected)
+ n,err:=io.Copy(f,r.Body)
+ if err==nil&&n==expected{err=f.Sync()}
+ if err!=nil||n!=expected||r.Context().Err()!=nil{
+  if rollback:=f.Truncate(offset);rollback!=nil{uploadStorageError(w,rollback);return}
+  if err!=nil{uploadStorageError(w,err)}else{transferError(w,400,"incomplete chunk")};return
+ }
+ writeJSON(w,200,map[string]any{"offset":offset+n})
+}
+type transferResponse struct{http.ResponseWriter;status int}
+func (w *transferResponse) WriteHeader(s int){w.status=s;w.ResponseWriter.WriteHeader(s)}
+func (a *App) finishContentTransfer(w http.ResponseWriter,r *http.Request){
+ lock:=transferMutex(chi.URLParam(r,"id"));lock.Lock();defer lock.Unlock()
+ t,dir,ok:=a.openContentTransfer(w,r);if !ok{return}
+ f,err:=os.Open(filepath.Join(dir,"data"));if err!=nil{uploadStorageError(w,err);return};defer f.Close()
+ info,err:=f.Stat();if err!=nil{uploadStorageError(w,err);return}
+ if info.Size()!=t.Size{transferError(w,409,"transfer is not complete");return}
+ // Reuse the existing authenticated, checksum-calculating catalog creation path.
+ pr,pw:=io.Pipe();defer pr.Close()
+ mw:=multipart.NewWriter(pw)
+ go func(){
+  err:=mw.WriteField("metadata",string(t.Metadata))
+  if err==nil{var part io.Writer;part,err=mw.CreateFormFile("file",sanitizeUploadName(t.Name));if err==nil{_,err=io.Copy(part,f)}}
+  if err==nil{err=mw.Close()}
+  _=pw.CloseWithError(err)
+ }()
+ request:=r.Clone(r.Context());request.Body=pr;request.ContentLength=-1
+ request.Header.Set("Content-Type",mw.FormDataContentType())
+ response:=&transferResponse{ResponseWriter:w}
+ a.createContentUpload(t.Kind)(response,request)
+ if response.status==201{if err:=os.RemoveAll(dir);err!=nil{a.log.Error("completed transfer cleanup failed","error",fmt.Sprint(err))}}
+}
+func (a *App) cancelContentTransfer(w http.ResponseWriter,r *http.Request){
+ lock:=transferMutex(chi.URLParam(r,"id"));lock.Lock();defer lock.Unlock()
+ _,dir,ok:=a.openContentTransfer(w,r);if !ok{return}
+ if err:=os.RemoveAll(dir);err!=nil{uploadStorageError(w,err);return};w.WriteHeader(204)
+}
