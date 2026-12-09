@@ -1,6 +1,6 @@
 # ReForge
 
-<img src="apps/web/public/reforge-logo.svg" width="88" alt="ReForge logo" />
+<img src="apps/web/public/reforge-logo.svg" width="96" alt="ReForge logo" />
 
 ReForge is a modern endpoint imaging, reimaging, PXE deployment and device-management platform. It combines the deployment workflow people remember from Microsoft WDS/MDT with FOG-style flexibility and a cleaner administration experience.
 
