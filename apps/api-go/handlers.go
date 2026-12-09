@@ -914,9 +914,9 @@ func (a *App) changePassword(w http.ResponseWriter, r *http.Request) {
 		CurrentPassword string `json:"current_password"`
 		NewPassword     string `json:"new_password"`
 	}
-	if json.NewDecoder(r.Body).Decode(&input) != nil {
-		writeJSON(w, 400, map[string]string{"detail": "invalid request"})
-		return
+	decoder:=json.NewDecoder(http.MaxBytesReader(w,r.Body,8192))
+	if decoder.Decode(&input)!=nil || decoder.Decode(new(any))!=io.EOF || len(input.NewPassword)>1024 {
+		writeJSON(w,400,map[string]string{"detail":"invalid password request"});return
 	}
 	if len(input.NewPassword) < 12 {
 		writeJSON(w, 400, map[string]string{"detail": "new password must be at least 12 characters"})
