@@ -3,6 +3,7 @@ package main
 import (
  "encoding/json"
  "fmt"
+ "hash/fnv"
  "io"
  "mime/multipart"
  "net/http"
@@ -17,7 +18,15 @@ import (
 )
 
 const transferChunkBytes int64 = 16 << 20
-var transferLock sync.Mutex
+// Creation and quota accounting are serialized, but network IO is not.
+var transferCreationLock sync.Mutex
+var transferStripes [256]sync.Mutex
+
+func transferMutex(id string) *sync.Mutex {
+ h:=fnv.New32a()
+ _,_=h.Write([]byte(id))
+ return &transferStripes[h.Sum32()%uint32(len(transferStripes))]
+}
 
 type contentTransfer struct {
  Owner string
@@ -38,7 +47,7 @@ func (a *App) startContentTransfer(w http.ResponseWriter,r *http.Request) {
  }
  if !a.requireAdminPermission(w,r,uploadPermission(t.Kind)){return}
  u:=a.currentUser(r);if u==nil{transferError(w,401,"authentication required");return};t.Owner=u.ID
- transferLock.Lock();defer transferLock.Unlock()
+ transferCreationLock.Lock();defer transferCreationLock.Unlock()
  root:=a.transferRoot()
  if err:=os.MkdirAll(root,0700);err!=nil{uploadStorageError(w,err);return}
  entries,err:=os.ReadDir(root);if err!=nil{uploadStorageError(w,err);return}
@@ -46,8 +55,16 @@ func (a *App) startContentTransfer(w http.ResponseWriter,r *http.Request) {
  count:=0
  for _,e:=range entries{
   if _,err:=uuid.Parse(e.Name());err!=nil||!e.IsDir(){continue}
-  dir:=filepath.Join(root,e.Name());info,err:=os.Stat(filepath.Join(dir,"data"))
-  if err==nil&&time.Since(info.ModTime())>7*24*time.Hour{if os.RemoveAll(dir)==nil{continue}}
+  dir:=filepath.Join(root,e.Name())
+  lock:=transferMutex(e.Name())
+  // Never wait for or remove an active transfer during quota accounting.
+  if lock.TryLock(){
+   info,err:=os.Stat(filepath.Join(dir,"data"))
+   expired:=err==nil&&time.Since(info.ModTime())>7*24*time.Hour
+   removed:=expired&&os.RemoveAll(dir)==nil
+   lock.Unlock()
+   if removed{continue}
+  }
   count++
  }
  if count>=32{transferError(w,429,"too many pending uploads; cancel unused transfers");return}
@@ -69,13 +86,13 @@ func (a *App) openContentTransfer(w http.ResponseWriter,r *http.Request)(content
  return t,dir,true
 }
 func (a *App) contentTransferStatus(w http.ResponseWriter,r *http.Request){
- transferLock.Lock();defer transferLock.Unlock()
+ lock:=transferMutex(chi.URLParam(r,"id"));lock.Lock();defer lock.Unlock()
  t,dir,ok:=a.openContentTransfer(w,r);if !ok{return}
  info,err:=os.Stat(filepath.Join(dir,"data"));if err!=nil{uploadStorageError(w,err);return}
  writeJSON(w,200,map[string]any{"offset":info.Size(),"size":t.Size})
 }
 func (a *App) appendContentTransfer(w http.ResponseWriter,r *http.Request){
- transferLock.Lock();defer transferLock.Unlock()
+ lock:=transferMutex(chi.URLParam(r,"id"));lock.Lock();defer lock.Unlock()
  t,dir,ok:=a.openContentTransfer(w,r);if !ok{return}
  offset,err:=strconv.ParseInt(r.Header.Get("Upload-Offset"),10,64)
  if err!=nil||offset<0{transferError(w,400,"invalid upload offset");return}
@@ -97,7 +114,7 @@ func (a *App) appendContentTransfer(w http.ResponseWriter,r *http.Request){
 type transferResponse struct{http.ResponseWriter;status int}
 func (w *transferResponse) WriteHeader(s int){w.status=s;w.ResponseWriter.WriteHeader(s)}
 func (a *App) finishContentTransfer(w http.ResponseWriter,r *http.Request){
- transferLock.Lock();defer transferLock.Unlock()
+ lock:=transferMutex(chi.URLParam(r,"id"));lock.Lock();defer lock.Unlock()
  t,dir,ok:=a.openContentTransfer(w,r);if !ok{return}
  f,err:=os.Open(filepath.Join(dir,"data"));if err!=nil{uploadStorageError(w,err);return};defer f.Close()
  info,err:=f.Stat();if err!=nil{uploadStorageError(w,err);return}
@@ -118,7 +135,7 @@ func (a *App) finishContentTransfer(w http.ResponseWriter,r *http.Request){
  if response.status==201{if err:=os.RemoveAll(dir);err!=nil{a.log.Error("completed transfer cleanup failed","error",fmt.Sprint(err))}}
 }
 func (a *App) cancelContentTransfer(w http.ResponseWriter,r *http.Request){
- transferLock.Lock();defer transferLock.Unlock()
+ lock:=transferMutex(chi.URLParam(r,"id"));lock.Lock();defer lock.Unlock()
  _,dir,ok:=a.openContentTransfer(w,r);if !ok{return}
  if err:=os.RemoveAll(dir);err!=nil{uploadStorageError(w,err);return};w.WriteHeader(204)
 }
