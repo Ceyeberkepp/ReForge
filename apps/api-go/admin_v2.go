@@ -67,6 +67,8 @@ func (a *App) saveAdminUser(w http.ResponseWriter, r *http.Request) {
 	if !a.requireAdminPermission(w,r,"admin.users") { return }
 	var input struct {
 		Username string `json:"username"`
+		DisplayName string `json:"display_name"`
+		Email string `json:"email"`
 		Password string `json:"password"`
 		Role string `json:"role"`
 		GroupID *string `json:"group_id"`
@@ -75,12 +77,14 @@ func (a *App) saveAdminUser(w http.ResponseWriter, r *http.Request) {
 	if decodeJSON(r,&input) != nil || strings.TrimSpace(input.Username)=="" {
 		writeJSON(w,400,map[string]string{"detail":"username is required"}); return
 	}
+	if !validProfileFields(input.DisplayName,input.Email) || len(strings.TrimSpace(input.Username))>120 || len(input.Password)>1024 {writeJSON(w,400,map[string]string{"detail":"invalid account details"});return}
+	if input.GroupID!=nil {var group UserGroup;if a.db.First(&group,"id = ?",*input.GroupID).Error!=nil{writeJSON(w,400,map[string]string{"detail":"permission group not found"});return}}
 	if input.Role!="" && input.Role!="user" && input.Role!="admin" { writeJSON(w,400,map[string]string{"detail":"invalid role"}); return }
 	id := chi.URLParam(r,"id")
 	if actor:=a.currentUser(r); actor!=nil && actor.ID==id && (input.Disabled || input.Role!="admin") { writeJSON(w,400,map[string]string{"detail":"cannot disable or demote your own administrator account"}); return }
 	if id == "" {
 		if len(input.Password) < 12 { writeJSON(w,400,map[string]string{"detail":"password must be at least 12 characters"}); return }
-		u := User{ID:uuid.NewString(),Username:strings.TrimSpace(input.Username),PasswordHash:hashPassword(input.Password),Role:input.Role,GroupID:input.GroupID,Disabled:input.Disabled,CreatedAt:time.Now().UTC()}
+		u := User{ID:uuid.NewString(),Username:strings.TrimSpace(input.Username),DisplayName:strings.TrimSpace(input.DisplayName),Email:strings.TrimSpace(input.Email),PasswordHash:hashPassword(input.Password),Role:input.Role,GroupID:input.GroupID,Disabled:input.Disabled,CreatedAt:time.Now().UTC()}
 		if u.Role == "" { u.Role="user" }
 		if a.db.Create(&u).Error != nil { writeJSON(w,409,map[string]string{"detail":"user could not be created"}); return }
 		a.audit(r,"create","user",u.ID,true,"")
@@ -88,7 +92,7 @@ func (a *App) saveAdminUser(w http.ResponseWriter, r *http.Request) {
 	}
 	var u User
 	if a.db.First(&u,"id = ?",id).Error != nil { writeJSON(w,404,map[string]string{"detail":"user not found"}); return }
-	u.Username=strings.TrimSpace(input.Username); u.Role=input.Role; if u.Role=="" {u.Role="user"}; u.GroupID=input.GroupID; u.Disabled=input.Disabled
+	u.Username=strings.TrimSpace(input.Username); u.DisplayName=strings.TrimSpace(input.DisplayName);u.Email=strings.TrimSpace(input.Email);u.Role=input.Role; if u.Role=="" {u.Role="user"}; u.GroupID=input.GroupID; u.Disabled=input.Disabled
 	if input.Password!="" {
 		if len(input.Password)<12 { writeJSON(w,400,map[string]string{"detail":"password must be at least 12 characters"}); return }
 		u.PasswordHash=hashPassword(input.Password)

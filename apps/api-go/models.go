@@ -210,6 +210,8 @@ type User struct {
 	ID           string    `gorm:"primaryKey" json:"id"`
 	Username     string    `gorm:"uniqueIndex;size:120" json:"username"`
 	PasswordHash string    `json:"-"`
+	DisplayName string `gorm:"size:120" json:"display_name"`
+	Email string `gorm:"size:254" json:"email"`
 	Role         string    `gorm:"size:40" json:"role"`
 	GroupID      *string   `gorm:"index" json:"group_id"`
 	Disabled     bool      `json:"disabled"`
