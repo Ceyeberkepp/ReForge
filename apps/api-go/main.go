@@ -45,6 +45,8 @@ func main() {
 
 	router.Get("/health", app.health)
 	router.Post("/api/auth/login", app.login)
+	router.Get("/api/remote/deployments/{id}/image", app.remoteImageDownload)
+	router.Head("/api/remote/deployments/{id}/image", app.remoteImageDownload)
 
 	router.Get("/boot/ipxe", app.ipxe)
 	router.Get("/boot/deploy.ipxe", app.deployIPXE)
@@ -100,6 +102,9 @@ func main() {
 		protected.Post("/api/deployments/batch", app.withPermission("deployments.create", app.createDeploymentBatch))
 		protected.Post("/api/deployments/{id}/{action}", app.withPermission("deployments.control", app.deploymentAction))
 		protected.Get("/api/deployments/{id}/plan", app.withPermission("deployments.read", app.deploymentPlan))
+		protected.Get("/api/remote/status", app.remoteImageStatus)
+		protected.Post("/api/remote/deployments/{id}/grant", app.issueRemoteImageGrant)
+		protected.Delete("/api/remote/deployments/{id}/grant", app.revokeRemoteImageGrant)
 
 		protected.Get("/api/pxe", app.withPermission("pxe.settings.read", app.getPXE))
 		protected.Put("/api/pxe", app.withPermission("pxe.settings.write", app.savePXE))
