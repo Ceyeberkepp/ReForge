@@ -115,19 +115,21 @@ export function App(){
  if(auth===null)return <div className="loadingScreen"><Loader2 className="spin"/> Starting ReForge...</div>;
  if(!auth)return <Login onSuccess={()=>{void establishSession()}}/>;
  async function logout(){try{await req("/api/auth/logout",{method:"POST"})}finally{sessionEpoch.current++;setAuth(false);setSession(null);setStats({images:0,departments:0,software:0,hosts:0,queued_deployments:0});setImages([]);setSoftware([]);setDepartments([]);setHosts([]);setJobs([]);setDirectory(dir0);setLastSync(null);setSyncError("")}}
- return <div className="shell">
-  <aside>
-   <div className="brand"><img className="reforgeBrandmark" src="/reforge-logo.svg" alt="ReForge logo"/><div><strong>ReForge</strong><span>Deployment Platform</span></div></div>
-   <nav>{navGroups.filter(group=>group.items.some(([name])=>canOpen(name,session))).map(group=><div className="navGroup" key={group.label||"main"}>{group.label&&<div className="navLabel">{group.label}</div>}{group.items.filter(([name])=>canOpen(name,session)).map(([l,I])=><button key={l} className={active===l?"active":""} onClick={()=>setActive(l)}><I size={18}/><span>{l}</span></button>)}</div>)}</nav>
-   <div className="accountCard"><div className="avatar">{session?.username?.slice(0,1).toUpperCase()||"U"}</div><div><b>{session?.username}</b><span>{session?.role==="admin"?"Administrator":"Permission group"}</span></div><button onClick={logout} title="Sign out"><LogOut size={16}/></button></div>
-  </aside>
+ return <div className="shell reforgeWorkspace">
   <div className="workspace">
-   <div className="topbar">
-    <div className="globalSearch"><Search size={17}/><input aria-label="Global search" placeholder="Search images, devices, deployments..."/><kbd>Ctrl K</kbd></div>
-    <div className="topActions">
-     <div className="themeSwitch"><button className={theme==="light"?"active":""} onClick={()=>setTheme("light")}><Sun size={15}/> Light</button><button className={theme==="dark"?"active":""} onClick={()=>setTheme("dark")}><Moon size={15}/> Dark</button><button className={theme==="system"?"active":""} onClick={()=>setTheme("system")}><Monitor size={15}/> System</button></div>
-     <button className="topIcon" title="Notifications"><Bell size={18}/></button><button className="topIcon" title="Help"><HelpCircle size={18}/></button>
+   <div className="rfHeader">
+    <div className="rfHeaderRow">
+     <button className="rfBrand" onClick={()=>{if(canOpen("Dashboard",session))setActive("Dashboard")}} aria-label="ReForge dashboard"><img src="/reforge-logo.svg" alt=""/><span><b>ReForge</b><small>Deployment Platform</small></span></button>
+     <div className="rfHeaderTools">
+      <label className="rfTheme"><span>Appearance</span><select aria-label="Appearance" value={theme} onChange={e=>setTheme(e.target.value as "light"|"dark"|"system")}><option value="light">Light</option><option value="dark">Dark</option><option value="system">System</option></select></label>
+      <div className="rfIdentity"><span className="rfAvatar">{session?.username?.slice(0,1).toUpperCase()||"U"}</span><span><b>{session?.username}</b><small>{session?.role==="admin"?"Administrator":"Permission group"}</small></span></div>
+      <button className="rfSignout" onClick={logout} title="Sign out" aria-label="Sign out"><LogOut size={18}/></button>
+     </div>
     </div>
+    <nav className="rfNav" aria-label="Main navigation">
+     {([{name:"Dashboard",items:["Dashboard"],icon:LayoutDashboard},{name:"Devices",items:["Hosts (PXE)","Departments"],icon:Computer},{name:"Deployments",items:["Deployments","Task Sequences"],icon:Rocket},{name:"Images",items:["Gold Images","ISO Library","Clone Images","macOS Installers","Drivers","Applications"],icon:HardDrive},{name:"Topology",items:["Topology"],icon:Network},{name:"Compliance",items:["Compliance Center","Audit Logs","Reports"],icon:ShieldCheck},{name:"PXE / Network",items:["PXE / Network","Directory Services"],icon:Network},{name:"Settings",items:["Settings","Admin Center"],icon:Settings}]).filter(g=>g.items.some(l=>canOpen(l,session))).map(g=>{const I=g.icon;const available=g.items.filter(l=>canOpen(l,session));const selected=g.items.includes(active)||(g.name==="Settings"&&["Users & Groups","Imaging Nodes","Storage Nodes"].includes(active));return <button key={g.name} className={selected?"active":""} aria-current={selected?"page":undefined} onClick={()=>setActive(selected&&available.includes(active)?active:available[0])}><I size={17}/><span>{g.name}</span></button>})}
+    </nav>
+    {(()=>{const groups=[["Hosts (PXE)","Departments"],["Deployments","Task Sequences"],["Gold Images","ISO Library","Clone Images","macOS Installers","Drivers","Applications"],["Compliance Center","Audit Logs","Reports"],["PXE / Network","Directory Services"],["Settings","Admin Center"]];const current=groups.find(g=>g.includes(active))||(["Users & Groups","Imaging Nodes","Storage Nodes"].includes(active)?groups[5]:[]);const permitted=current.filter(l=>canOpen(l,session));return permitted.length>1?<div className="rfSubnav" aria-label="Section navigation">{permitted.map(l=><button key={l} className={active===l?"active":""} aria-current={active===l?"page":undefined} onClick={()=>setActive(l)}>{l}</button>)}</div>:null})()}
    </div>
    <main>
     <header className="pageHeader"><div><h1>{active}</h1><p>{active==="Dashboard"?"Manage and deploy systems across your environment.":"ReForge deployment management"}</p></div><button className="secondary" onClick={()=>refresh(true)}><RefreshCw size={15}/> Refresh</button></header>
