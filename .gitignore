@@ -12,3 +12,5 @@ dist/
 
 # Local HTTPS identity and private key; never commit.
 .tls/
+
+.upgrade-backup.*/

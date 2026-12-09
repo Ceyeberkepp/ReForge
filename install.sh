@@ -221,12 +221,14 @@ secret() {
   openssl rand -hex 24
 }
 
-if [[ -f "./infra/docker-compose.yml" ]]; then
+if [[ "${REFORGE_INSTALLER_REENTERED:-}" == 1 ]]; then
+  [[ "$(pwd -P)" == "$ROOT" && -f "$ROOT/.env" && -f "$ROOT/infra/docker-compose.yml" ]] || exit 1
+elif [[ -f "./infra/docker-compose.yml" && "$(pwd -P)" != "${ROOT}" && ! -f "${ROOT}/infra/docker-compose.yml" ]]; then
   mkdir -p "${ROOT}"
   if [[ "$(pwd)" != "${ROOT}" ]]; then
     # Never overwrite a deployed .env with a developer checkout's .env.
     # Copy code and assets while preserving runtime credentials and local Git metadata.
-    tar --exclude='./.env' --exclude='./.git' --exclude='./.tls' -cf - . | tar -C "${ROOT}" -xf -
+    tar --exclude='./.env' --exclude='./.git' --exclude='./.tls' --exclude='./.upgrade-backup.*' -cf - . | tar -C "${ROOT}" -xf -
   fi
 elif [[ -f "${ROOT}/infra/docker-compose.yml" ]]; then
   # Download current source for the remote one-click upgrade. Never reset local edits.
@@ -236,8 +238,15 @@ elif [[ -f "${ROOT}/infra/docker-compose.yml" ]]; then
   if [[ "$(git -C "${ROOT}" branch --show-current)" != main ]] || [[ -n "$(git -C "${ROOT}" status --porcelain --untracked-files=no)" ]]; then
     echo "Existing checkout is not clean main; resolve local changes before upgrading." >&2; exit 1
   fi
+  # Save the exact deployed configuration before changing code or settings.
+  umask 077
+  BACKUP_DIR="$(mktemp -d "${ROOT}/.upgrade-backup.XXXXXXXX")"
+  cp -p "${ROOT}/.env" "${BACKUP_DIR}/env"
+  git -C "${ROOT}" rev-parse HEAD > "${BACKUP_DIR}/previous-commit"
+  echo "Configuration backup: ${BACKUP_DIR}"
   git -C "${ROOT}" fetch --no-tags https://github.com/Ceyeberkepp/ReForge.git main
   git -C "${ROOT}" merge --ff-only FETCH_HEAD
+  test "$(git -C "${ROOT}" rev-parse HEAD)" = "$(git -C "${ROOT}" rev-parse FETCH_HEAD)" || { echo "Local main is ahead of upstream; refusing to deploy unreviewed commits." >&2; exit 1; }
 elif [[ ! -f "${ROOT}/infra/docker-compose.yml" ]]; then
   command -v git >/dev/null 2>&1 || {
     echo "Git is required for one-command installation." >&2
@@ -252,6 +261,13 @@ elif [[ ! -f "${ROOT}/infra/docker-compose.yml" ]]; then
   git clone --depth 1 https://github.com/Ceyeberkepp/ReForge.git "${ROOT}"
 fi
 cd "${ROOT}"
+
+# Execute the exact installer belonging to the fetched commit, not a stale
+# downloaded script. The second pass skips source mutation and reuses the backup.
+if [[ "${REFORGE_INSTALLER_REENTERED:-}" != 1 && -n "${BACKUP_DIR:-}" ]]; then
+  export REFORGE_ROOT="$ROOT" REFORGE_INSTALLER_REENTERED=1 REFORGE_UPGRADE_BACKUP="$BACKUP_DIR"
+  exec bash "${ROOT}/install.sh"
+fi
 
 source "${ROOT}/infra/https-setup.sh"
 HOST_IP="${REFORGE_HOST_IP:-$(reforge_management_ip || true)}"
@@ -426,7 +442,18 @@ fi
 fi
 
 echo "[5/6] Building and starting ReForge..."
-docker compose --env-file "${ROOT}/.env" -f infra/docker-compose.yml up -d --build
+compose=(docker compose --env-file "${ROOT}/.env" -f infra/docker-compose.yml)
+# Validate and build before replacing running application containers. Never
+# remove named volumes or force-recreate database containers.
+"${compose[@]}" config --quiet
+"${compose[@]}" build --pull
+"${compose[@]}" up -d --no-build
+for component in api worker web; do
+  cid="$("${compose[@]}" ps -q "$component")"
+  [[ -n "$cid" && "$(docker inspect -f '{{.State.Running}}' "$cid")" == true ]] || { echo "$component is not running" >&2; exit 1; }
+  image_ref="$(docker inspect -f '{{.Config.Image}}' "$cid")"
+  [[ "$(docker inspect -f '{{.Image}}' "$cid")" == "$(docker image inspect -f '{{.Id}}' "$image_ref")" ]] || { echo "$component is not running the built image" >&2; exit 1; }
+done
 
 echo "[6/6] Verifying ReForge services..."
 docker compose --env-file "${ROOT}/.env" -f infra/docker-compose.yml ps
@@ -453,6 +480,12 @@ fi
 
 echo
 echo "ReForge API health verified through the web endpoint."
+if git -C "$ROOT" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+  echo "Deployed source commit: $(git -C "$ROOT" rev-parse HEAD)"
+fi
+if [[ -n "${REFORGE_UPGRADE_BACKUP:-}" ]]; then
+  echo "Pre-upgrade configuration backup: ${REFORGE_UPGRADE_BACKUP}"
+fi
 WEB_PORT="$(sed -n 's/^REFORGE_WEB_PORT=//p' .env | tail -n 1)"
 WEB_PORT="${WEB_PORT:-5173}"
 echo "Web UI: https://${HOST_IP}:${WEB_PORT}"
