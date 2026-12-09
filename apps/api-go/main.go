@@ -61,6 +61,11 @@ func main() {
 		protected.Use(app.auth)
 
 		protected.Get("/api/auth/me", app.me)
+		protected.Post("/api/content-transfers", app.startContentTransfer)
+		protected.Get("/api/content-transfers/{id}", app.contentTransferStatus)
+		protected.Put("/api/content-transfers/{id}", app.appendContentTransfer)
+		protected.Post("/api/content-transfers/{id}/finish", app.finishContentTransfer)
+		protected.Delete("/api/content-transfers/{id}", app.cancelContentTransfer)
 		protected.Post("/api/auth/logout", app.logout)
 		protected.Post("/api/auth/password", app.changePassword)
 

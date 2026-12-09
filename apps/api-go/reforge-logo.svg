@@ -1,7 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128" role="img" aria-label="ReForge">
-  <rect x="2" y="2" width="124" height="124" rx="27" fill="#102b41"/>
-  <path d="M25 25H77L102 46V66L83 83L105 103H75L48 76V103H25Z" fill="#e8f6ff"/>
-  <path d="M48 45V61H73L82 53L73 45Z" fill="#102b41"/>
-  <path d="M48 76L71 76L97 103H75Z" fill="#32c7bc"/>
-  <path d="M25 25H77L102 46V51L75 32H25Z" fill="#32c7bc"/>
+  <rect x="2" y="2" width="124" height="124" rx="27" fill="#243349"/>
+  <path fill="#ffffff" fill-rule="evenodd" d="M28 25H74L98 45V65L80 80L103 103H73L50 77V103H28V25ZM50 45V62H70L78 54L69 45H50Z"/>
+  <path fill="#f58245" d="M28 25H74L98 45V51L71 33H28Z"/>
+  <path fill="#f58245" d="M50 77H73L100 103H73Z"/>
 </svg>

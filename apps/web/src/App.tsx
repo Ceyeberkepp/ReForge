@@ -1,6 +1,9 @@
 import { FormEvent, useEffect, useRef, useState } from "react";
 import { Boxes, Building2, Computer, HardDrive, LayoutDashboard, Package, Rocket, Settings, ShieldCheck, Plus, Trash2, RefreshCw, Play, CheckCircle2, XCircle, Loader2, Network, Database, ClipboardList, KeyRound, Search, Bell, HelpCircle, Sun, Moon, Monitor, Disc3, Copy, ListChecks, Wrench, BarChart3, UserCog, Apple, LogOut, Activity, Server } from "lucide-react";
 
+import { Topology } from "./Topology";
+import "./topology.css";
+
 const API = import.meta.env.VITE_API_URL ?? "";
 type Stats={images:number;isos?:number;clones?:number;drivers?:number;departments:number;software:number;hosts:number;queued_deployments:number;running_deployments?:number;waiting_deployments?:number;completed_deployments?:number;succeeded_deployments?:number;failed_deployments?:number;canceled_deployments?:number;images_ready?:number;images_missing?:number};
 type Img={file_status?:"stored"|"missing";id:string;name:string;os_name:string;os_version:string;architecture:string;image_version:string;image_path?:string|null;sysprep_ready:boolean;checksum?:string|null;notes:string};
@@ -18,13 +21,39 @@ type DriverItem={file_status?:"stored"|"missing";id:string;name:string;vendor:st
 const navGroups=[
   {label:"",items:[["Dashboard",LayoutDashboard]]},
   {label:"Images",items:[["Gold Images",HardDrive],["ISO Library",Disc3],["Clone Images",Copy],["macOS Installers",Apple]]},
-  {label:"Deployment",items:[["Hosts (PXE)",Computer],["Deployments",Rocket],["Task Sequences",ListChecks],["Departments",Building2]]},
+  {label:"Deployment",items:[["Hosts (PXE)",Computer],["Topology",Network],["Deployments",Rocket],["Task Sequences",ListChecks],["Departments",Building2]]},
   {label:"Management",items:[["Applications",Package],["Drivers",Wrench],["Directory Services",ShieldCheck],["PXE / Network",Network]]},
   {label:"Monitoring",items:[["Audit Logs",ClipboardList],["Compliance Center",ShieldCheck],["Reports",BarChart3]]},
   {label:"System",items:[["Admin Center",UserCog],["Settings",Settings]]}
 ] as const;
 async function req(path:string,init?:RequestInit){const r=await fetch(API+path,{...init,credentials:"include",headers:{"Content-Type":"application/json",...(init?.headers||{})}});if(!r.ok){let m=r.status+" "+r.statusText;try{const b=await r.json();m=b.detail||b.message||m}catch{}throw new Error(m)}return r.status===204?null:r.json()}
-function uploadFile(path:string,file:File,onProgress?:(n:number)=>void,metadata?:any){return new Promise<any>((resolve,reject)=>{
+async function uploadNewContent(kind:string,file:File,onProgress:((n:number)=>void)|undefined,metadata:any){
+ const transfer=await req("/api/content-transfers",{method:"POST",body:JSON.stringify({kind,name:file.name,size:file.size,metadata})});
+ const endpoint="/api/content-transfers/"+encodeURIComponent(transfer.id);
+ let offset=0;
+ try{
+  while(offset<file.size){
+   const end=Math.min(file.size,offset+transfer.chunk_size);
+   let failure:unknown;
+   for(let attempt=0;attempt<3;attempt++){
+    try{
+     const result=await req(endpoint,{method:"PUT",headers:{"Content-Type":"application/octet-stream","Upload-Offset":String(offset)},body:file.slice(offset,end)});
+     if(result.offset!==end)throw new Error("Unexpected upload offset");
+     offset=end;failure=undefined;break;
+    }catch(e){failure=e;try{const state=await req(endpoint);if(state.offset===end){offset=end;failure=undefined;break}if(state.offset!==offset)throw new Error("Unexpected server offset")}catch{ /* retry bounded */ }}
+   }
+   if(failure)throw failure;
+   onProgress?.(Math.min(99,Math.floor(offset/file.size*100)));
+  }
+  const result=await req(endpoint+"/finish",{method:"POST"});
+  if(!result.path||!result.size)throw new Error("Catalog finalization did not return stored file");
+  onProgress?.(100);return result;
+ }catch(e){try{await req(endpoint,{method:"DELETE"})}catch{}throw e}
+}
+function uploadFile(path:string,file:File,onProgress?:(n:number)=>void,metadata?:any){
+ const kinds:Record<string,string>={"/api/images/upload":"gold","/api/isos/upload":"iso","/api/drivers/upload":"driver","/api/software/upload":"software"};
+ if(kinds[path]&&metadata!==undefined)return uploadNewContent(kinds[path],file,onProgress,metadata);
+ return new Promise<any>((resolve,reject)=>{
  const x=new XMLHttpRequest();x.open("POST",API+path);x.withCredentials=true;
  x.upload.onprogress=e=>{if(e.lengthComputable&&onProgress)onProgress(Math.min(100,Math.round(e.loaded/e.total*100)))};
  x.onload=()=>{let body:any={};try{body=JSON.parse(x.responseText||"{}")}catch{}
@@ -44,7 +73,7 @@ const dept0={name:"",code:"",image_id:"",computer_name_pattern:"{DEPT}-{SERIAL}"
 const dir0:Dir={domain:"",domain_controller:"",protocol:"ldaps",port:636,base_dn:"",service_account:"",default_computer_ou:""};
 
 type SessionUser={username:string;role:string;permissions:Record<string,boolean>};
-const pagePermissions:Record<string,string>={"Dashboard":"dashboard.read","Gold Images":"images.read","ISO Library":"isos.read","Clone Images":"clones.read","Hosts (PXE)":"hosts.read","Deployments":"deployments.read","Departments":"departments.read","Applications":"software.read","Drivers":"drivers.read","Directory Services":"directory.read","PXE / Network":"pxe.settings.read","Audit Logs":"audit.read","Compliance Center":"compliance.read"};
+const pagePermissions:Record<string,string>={"Dashboard":"dashboard.read","Gold Images":"images.read","ISO Library":"isos.read","Clone Images":"clones.read","Hosts (PXE)":"hosts.read","Topology":"hosts.read","Deployments":"deployments.read","Departments":"departments.read","Applications":"software.read","Drivers":"drivers.read","Directory Services":"directory.read","PXE / Network":"pxe.settings.read","Audit Logs":"audit.read","Compliance Center":"compliance.read"};
 function canOpen(page:string,u:SessionUser|null){if(!u)return false;if(u.role==="admin"||page==="Settings")return true;if(page==="Admin Center")return !!(u.permissions["admin.users"]||u.permissions["admin.groups"]);if(page==="Users & Groups")return !!(u.permissions["admin.users"]&&u.permissions["admin.groups"]);return !!u.permissions[pagePermissions[page]||""];}
 
 export function App(){
@@ -66,6 +95,7 @@ export function App(){
  if(active==="Applications")page=<Software items={software} changed={refresh} err={setError} note={setNotice}/>;
  if(active==="Departments")page=<Departments items={departments} images={images} software={software} changed={refresh} err={setError} note={setNotice}/>;
  if(active==="Hosts (PXE)")page=<Hosts items={hosts} departments={departments} changed={refresh} err={setError} note={setNotice}/>;
+ if(active==="Topology")page=<Topology hosts={hosts} departments={departments} canReadDepartments={!!session?.permissions["departments.read"]} syncError={syncError} lastSync={lastSync} refresh={()=>{void refresh(true)}}/>;
  if(active==="Deployments")page=<Deployments remoteAdmin={session?.role==="admin"} items={jobs} hosts={hosts} images={images} departments={departments} software={software} changed={refresh} err={setError} note={setNotice}/>;
  if(active==="Directory Services")page=<Directory value={directory} changed={refresh} err={setError} note={setNotice}/>;
  if(active==="PXE / Network")page=<PXE/>;
@@ -85,19 +115,21 @@ export function App(){
  if(auth===null)return <div className="loadingScreen"><Loader2 className="spin"/> Starting ReForge...</div>;
  if(!auth)return <Login onSuccess={()=>{void establishSession()}}/>;
  async function logout(){try{await req("/api/auth/logout",{method:"POST"})}finally{sessionEpoch.current++;setAuth(false);setSession(null);setStats({images:0,departments:0,software:0,hosts:0,queued_deployments:0});setImages([]);setSoftware([]);setDepartments([]);setHosts([]);setJobs([]);setDirectory(dir0);setLastSync(null);setSyncError("")}}
- return <div className="shell">
-  <aside>
-   <div className="brand"><img className="reforgeBrandmark" src="/reforge-logo.svg" alt="ReForge logo"/><div><strong>ReForge</strong><span>Deployment Platform</span></div></div>
-   <nav>{navGroups.filter(group=>group.items.some(([name])=>canOpen(name,session))).map(group=><div className="navGroup" key={group.label||"main"}>{group.label&&<div className="navLabel">{group.label}</div>}{group.items.filter(([name])=>canOpen(name,session)).map(([l,I])=><button key={l} className={active===l?"active":""} onClick={()=>setActive(l)}><I size={18}/><span>{l}</span></button>)}</div>)}</nav>
-   <div className="accountCard"><div className="avatar">{session?.username?.slice(0,1).toUpperCase()||"U"}</div><div><b>{session?.username}</b><span>{session?.role==="admin"?"Administrator":"Permission group"}</span></div><button onClick={logout} title="Sign out"><LogOut size={16}/></button></div>
-  </aside>
+ return <div className="shell reforgeWorkspace">
   <div className="workspace">
-   <div className="topbar">
-    <div className="globalSearch"><Search size={17}/><input aria-label="Global search" placeholder="Search images, devices, deployments..."/><kbd>Ctrl K</kbd></div>
-    <div className="topActions">
-     <div className="themeSwitch"><button className={theme==="light"?"active":""} onClick={()=>setTheme("light")}><Sun size={15}/> Light</button><button className={theme==="dark"?"active":""} onClick={()=>setTheme("dark")}><Moon size={15}/> Dark</button><button className={theme==="system"?"active":""} onClick={()=>setTheme("system")}><Monitor size={15}/> System</button></div>
-     <button className="topIcon" title="Notifications"><Bell size={18}/></button><button className="topIcon" title="Help"><HelpCircle size={18}/></button>
+   <div className="rfHeader">
+    <div className="rfHeaderRow">
+     <button className="rfBrand" onClick={()=>{if(canOpen("Dashboard",session))setActive("Dashboard")}} aria-label="ReForge dashboard"><img src="/reforge-logo.svg?v=2" alt=""/><span><b>ReForge</b><small>Deployment Platform</small></span></button>
+     <div className="rfHeaderTools">
+      <label className="rfTheme"><span>Appearance</span><select aria-label="Appearance" value={theme} onChange={e=>setTheme(e.target.value as "light"|"dark"|"system")}><option value="light">Light</option><option value="dark">Dark</option><option value="system">System</option></select></label>
+      <div className="rfIdentity"><span className="rfAvatar">{session?.username?.slice(0,1).toUpperCase()||"U"}</span><span><b>{session?.username}</b><small>{session?.role==="admin"?"Administrator":"Permission group"}</small></span></div>
+      <button className="rfSignout" onClick={logout} title="Sign out" aria-label="Sign out"><LogOut size={18}/></button>
+     </div>
     </div>
+    <nav className="rfNav" aria-label="Main navigation">
+     {([{name:"Dashboard",items:["Dashboard"],icon:LayoutDashboard},{name:"Devices",items:["Hosts (PXE)","Departments"],icon:Computer},{name:"Deployments",items:["Deployments","Task Sequences"],icon:Rocket},{name:"Images",items:["Gold Images","ISO Library","Clone Images","macOS Installers","Drivers","Applications"],icon:HardDrive},{name:"Topology",items:["Topology"],icon:Network},{name:"Compliance",items:["Compliance Center","Audit Logs","Reports"],icon:ShieldCheck},{name:"PXE / Network",items:["PXE / Network","Directory Services"],icon:Network},{name:"Settings",items:["Settings","Admin Center"],icon:Settings}]).filter(g=>g.items.some(l=>canOpen(l,session))).map(g=>{const I=g.icon;const available=g.items.filter(l=>canOpen(l,session));const selected=g.items.includes(active)||(g.name==="Settings"&&["Users & Groups","Imaging Nodes","Storage Nodes"].includes(active));return <button key={g.name} className={selected?"active":""} aria-current={selected?"page":undefined} onClick={()=>setActive(selected&&available.includes(active)?active:available[0])}><I size={17}/><span>{g.name}</span></button>})}
+    </nav>
+    {(()=>{const groups=[["Hosts (PXE)","Departments"],["Deployments","Task Sequences"],["Gold Images","ISO Library","Clone Images","macOS Installers","Drivers","Applications"],["Compliance Center","Audit Logs","Reports"],["PXE / Network","Directory Services"],["Settings","Admin Center"]];const current=groups.find(g=>g.includes(active))||(["Users & Groups","Imaging Nodes","Storage Nodes"].includes(active)?groups[5]:[]);const permitted=current.filter(l=>canOpen(l,session));return permitted.length>1?<div className="rfSubnav" aria-label="Section navigation">{permitted.map(l=><button key={l} className={active===l?"active":""} aria-current={active===l?"page":undefined} onClick={()=>setActive(l)}>{l}</button>)}</div>:null})()}
    </div>
    <main>
     <header className="pageHeader"><div><h1>{active}</h1><p>{active==="Dashboard"?"Manage and deploy systems across your environment.":"ReForge deployment management"}</p></div><button className="secondary" onClick={()=>refresh(true)}><RefreshCw size={15}/> Refresh</button></header>
@@ -113,15 +145,15 @@ function Dashboard(p:{stats:Stats;jobs:Job[];hosts:Host[];images:Img[];go:(page:
  const active=waiting+running+queued,ready=s.images_ready??0,missing=s.images_missing??0;
  const total=active+failed+complete+canceled,available=p.allowed("Deployments");
  const states=[{name:"Queued",count:queued,color:"#508bd5"},{name:"Waiting",count:waiting,color:"#d79b40"},{name:"Running",count:running,color:"#269fba"},{name:"Completed",count:complete,color:"#29a775"},{name:"Failed",count:failed,color:"#dc6262"},{name:"Canceled",count:canceled,color:"#929eac"}];
- const actions=[["Gold Images",HardDrive,"Prepare images"],["ISO Library",Disc3,"Install media"],["Hosts (PXE)",Computer,"Device inventory"],["Applications",Package,"App packages"],["PXE / Network",Network,"Boot configuration"],["Compliance Center",ShieldCheck,"Check security readiness"]] as const;
+ const actions=[["Gold Images",HardDrive,"Prepare images"],["ISO Library",Disc3,"Install media"],["Hosts (PXE)",Computer,"Device inventory"],["Topology",Network,"Explore registered endpoints"],["Applications",Package,"App packages"],["PXE / Network",Network,"Boot configuration"],["Compliance Center",ShieldCheck,"Check security readiness"]] as const;
  const catalog=[["Gold Images",HardDrive,s.images],["ISO Library",Disc3,s.isos||0],["Clone Images",Copy,s.clones||0],["Drivers",Wrench,s.drivers||0],["Applications",Package,s.software]] as const;
  const recent=[...p.jobs].sort((x,y)=>Number(["queued","running","waiting"].includes(y.status))-Number(["queued","running","waiting"].includes(x.status))||Date.parse(y.created_at)-Date.parse(x.created_at)).slice(0,7);
  const metrics=[["Registered endpoints",s.hosts,Computer,"Hosts (PXE)","Device inventory"],["Deployments in progress",active,Rocket,"Deployments",running+" running · "+waiting+" waiting"],["Deployment-ready gold images",ready,HardDrive,"Gold Images",s.images+" catalog entries"],["Action required",failed+missing,Activity,"Deployments",failed+" failed jobs · "+missing+" missing gold files"]] as const;
  return <div className="forgeDash">
-  <section className="forgeHero"><div><div className="forgeEyebrow"><span className={p.syncError?"healthDot bad":p.lastSync?"healthDot":"healthDot pending"}/>{p.syncError?"Data refresh needs attention":p.lastSync?"Control plane connected":"Connecting to control plane"}</div><h2>Deployment overview</h2><p>Welcome, {p.username||"operator"}. Manage your endpoint fleet, image readiness and deployments in one place.</p><small>{p.lastSync?"Last synchronized "+p.lastSync:"Waiting for the first refresh"}</small></div><img src="/reforge-logo.svg" alt="" className="forgeHeroLogo"/>{p.canDeploy&&available&&<button className="primary" onClick={()=>p.go("Deployments")}><Rocket size={16}/> New deployment</button>}</section>
+  <section className="forgeHero"><div><div className="forgeEyebrow"><span className={p.syncError?"healthDot bad":p.lastSync?"healthDot":"healthDot pending"}/>{p.syncError?"Data refresh needs attention":p.lastSync?"Control plane connected":"Connecting to control plane"}</div><h2>Deployment overview</h2><p>Welcome, {p.username||"operator"}. Manage your endpoint fleet, image readiness and deployments in one place.</p><small>{p.lastSync?"Last synchronized "+p.lastSync:"Waiting for the first refresh"}</small></div><img src="/reforge-logo.svg?v=2" alt="" className="forgeHeroLogo"/>{p.canDeploy&&available&&<button className="primary" onClick={()=>p.go("Deployments")}><Rocket size={16}/> New deployment</button>}</section>
   <div className="forgeMetrics">{metrics.map(([label,n,I,page,desc])=><button key={label} disabled={!p.allowed(page)} className="panel forgeMetric" onClick={()=>p.go(page)}><div><span>{label}</span><span className="forgeMetricIcon"><I size={19}/></span></div><strong>{p.lastSync?n:"—"}</strong><small>{desc}</small></button>)}</div>
   <div className="forgeDashboardGrid">
-   <article className="panel forgeActivity"><div className="sectionHead"><div><h3>Deployment pipeline</h3><p>All recorded jobs by current status</p></div><span className="forgeCount">{total} total</span></div><div className="forgeBar" aria-label="Deployment state distribution">{total?states.filter(x=>x.count>0).map(x=><span key={x.name} title={x.name+": "+x.count} style={{flex:x.count,background:x.color}}/>):<span className="forgeEmptyBar"/>}</div><div className="forgeLegend">{states.map(x=><div key={x.name}><i style={{background:x.color}}/><span>{x.name}</span><strong>{x.count}</strong></div>)}</div><div className="forgeSubhead"><h4>Recent deployment activity</h4>{available&&<button className="secondary" onClick={()=>p.go("Deployments")}>View jobs</button>}</div>{available?<div className="opsTable"><table><thead><tr><th>Endpoint / image</th><th>Status</th><th>Current step</th><th>Progress</th></tr></thead><tbody>{recent.map(j=><tr key={j.id}><td><b>{p.hosts.find(h=>h.id===j.host_id)?.hostname||j.host_id.slice(0,8)}</b><small>{p.images.find(i=>i.id===j.image_id)?.name||j.image_id.slice(0,8)}</small></td><td><Status v={j.status}/></td><td>{j.current_step||"—"}</td><td><progress max={100} value={Math.max(0,Math.min(100,j.progress))}/><small>{j.progress}%</small></td></tr>)}{!recent.length&&<Empty cols={4}/>}</tbody></table></div>:<p>Job details require deployment read permission.</p>}</article>
+   <article className="panel forgeActivity"><div className="sectionHead"><div><h3>Deployment pipeline</h3><p>All recorded jobs by current status</p></div><span className="forgeCount">{total} total</span></div><div className="forgeChart" aria-label="Deployment counts by current status">{states.map(x=><div key={x.name}><strong>{x.count}</strong><div className="forgeChartTrack"><span style={{height:(100*x.count/Math.max(1,...states.map(v=>v.count)))+"%",background:x.name==="Running"?"#f47b41":"#a4aaba"}}/></div><small>{x.name}</small></div>)}</div><div className="forgeBar" aria-label="Deployment state distribution">{total?states.filter(x=>x.count>0).map(x=><span key={x.name} title={x.name+": "+x.count} style={{flex:x.count,background:x.color}}/>):<span className="forgeEmptyBar"/>}</div><div className="forgeLegend">{states.map(x=><div key={x.name}><i style={{background:x.color}}/><span>{x.name}</span><strong>{x.count}</strong></div>)}</div><div className="forgeSubhead"><h4>Recent deployment activity</h4>{available&&<button className="secondary" onClick={()=>p.go("Deployments")}>View jobs</button>}</div>{available?<div className="opsTable"><table><thead><tr><th>Endpoint / image</th><th>Status</th><th>Current step</th><th>Progress</th></tr></thead><tbody>{recent.map(j=><tr key={j.id}><td><b>{p.hosts.find(h=>h.id===j.host_id)?.hostname||j.host_id.slice(0,8)}</b><small>{p.images.find(i=>i.id===j.image_id)?.name||j.image_id.slice(0,8)}</small></td><td><Status v={j.status}/></td><td>{j.current_step||"—"}</td><td><progress max={100} value={Math.max(0,Math.min(100,j.progress))}/><small>{j.progress}%</small></td></tr>)}{!recent.length&&<Empty cols={4}/>}</tbody></table></div>:<p>Job details require deployment read permission.</p>}</article>
    <div className="forgeSide"><article className="panel forgeAttention"><div className="sectionHead"><div><h3>Needs attention</h3><p>Issues requiring operator review</p></div><Activity size={20}/></div><button disabled={!p.allowed("Gold Images")} onClick={()=>p.go("Gold Images")}><span className={missing?"forgeSignal warn":"forgeSignal ok"}/><div><b>Missing image files</b><small>Gold image storage references</small></div><strong>{missing}</strong></button><button disabled={!available} onClick={()=>p.go("Deployments")}><span className={failed?"forgeSignal bad":"forgeSignal ok"}/><div><b>Failed deployments</b><small>Investigate or retry eligible jobs</small></div><strong>{failed}</strong></button><button disabled={!available} onClick={()=>p.go("Deployments")}><span className={waiting?"forgeSignal warn":"forgeSignal ok"}/><div><b>Waiting for execution</b><small>Jobs paused for imaging handoff</small></div><strong>{waiting}</strong></button></article>
    <article className="panel forgeCatalog"><div className="sectionHead"><div><h3>Content inventory</h3><p>Catalog entries, not file verification</p></div></div>{catalog.map(([page,I,n])=><button disabled={!p.allowed(page)} key={page} onClick={()=>p.go(page)}><I size={17}/><span>{page}</span><b>{n}</b></button>)}</article></div>
   </div>
@@ -395,5 +427,5 @@ function Alert(p:{kind:string;text:string;close:()=>void}){return <div className
 function Login(p:{onSuccess:()=>void}){
  const [username,setUsername]=useState("admin"),[password,setPassword]=useState(""),[error,setError]=useState(""),[busy,setBusy]=useState(false);
  async function submit(e:FormEvent){e.preventDefault();setBusy(true);setError("");try{const r=await fetch(API+"/api/auth/login",{method:"POST",credentials:"include",headers:{"Content-Type":"application/json"},body:JSON.stringify({username,password})});if(!r.ok){const b=await r.json().catch(()=>({}));throw new Error(b.detail||"Login failed")}p.onSuccess()}catch(e:any){setError(e.message)}finally{setBusy(false)}}
- return <div className="loginPage"><div className="loginShell"><div className="loginBrandLarge"><img className="reforgeBrandmark" src="/reforge-logo.svg" alt="ReForge logo"/><div><strong>ReForge</strong><span>Deployment Platform</span></div></div><form className="loginCard" onSubmit={submit}><h1>Sign in</h1><p>Sign in with your ReForge account.</p>{error&&<div className="loginError">{error}</div>}<label><span>Username</span><input autoFocus autoComplete="username" value={username} onChange={e=>setUsername(e.target.value)}/></label><label><span>Password</span><input type="password" autoComplete="current-password" value={password} onChange={e=>setPassword(e.target.value)}/></label><div className="loginOptions"><label className="remember"><input type="checkbox"/> Remember me</label><button type="button">Forgot password?</button></div><button className="primary loginButton" disabled={busy||!username||!password}>{busy?<Loader2 className="spin" size={16}/>:null} Sign in</button></form><span className="loginFoot">ReForge · Secure endpoint deployment</span></div></div>
+ return <div className="loginPage"><div className="loginShell"><div className="loginBrandLarge"><img className="reforgeBrandmark" src="/reforge-logo.svg?v=2" alt="ReForge logo"/><div><strong>ReForge</strong><span>Deployment Platform</span></div></div><form className="loginCard" onSubmit={submit}><h1>Sign in</h1><p>Sign in with your ReForge account.</p>{error&&<div className="loginError">{error}</div>}<label><span>Username</span><input autoFocus autoComplete="username" value={username} onChange={e=>setUsername(e.target.value)}/></label><label><span>Password</span><input type="password" autoComplete="current-password" value={password} onChange={e=>setPassword(e.target.value)}/></label><div className="loginOptions"><label className="remember"><input type="checkbox"/> Remember me</label><button type="button">Forgot password?</button></div><button className="primary loginButton" disabled={busy||!username||!password}>{busy?<Loader2 className="spin" size={16}/>:null} Sign in</button></form><span className="loginFoot">ReForge · Secure endpoint deployment</span></div></div>
 }

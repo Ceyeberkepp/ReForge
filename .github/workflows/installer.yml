@@ -6,6 +6,8 @@ on:
       - 'install.sh'
       - '.env.example'
       - 'infra/docker-compose.yml'
+      - 'infra/https-setup.sh'
+      - 'apps/web/nginx.conf'
       - '.github/workflows/installer.yml'
   push:
     branches: [main]
@@ -57,7 +59,7 @@ jobs:
           root="$(mktemp -d)"
           trap 'rm -rf "$root"' EXIT
           # Exercise the exact preflight code from install.sh, without apt or Docker.
-          awk 'BEGIN{copy=0} /^ROOT="/{copy=1} copy && $0 == "if [[ -f \"./infra/docker-compose.yml\" ]]; then" {exit} copy{print}' install.sh > /tmp/reforge-preflight.sh
+          awk 'BEGIN{copy=0} /^ROOT="/{copy=1} copy && $0 == "if [[ \"${REFORGE_INSTALLER_REENTERED:-}\" == 1 ]]; then" {exit} copy{print}' install.sh > /tmp/reforge-preflight.sh
           test -s /tmp/reforge-preflight.sh
           printf 'REFORGE_WORKER_TOKEN=old-token\n' > "$root/.env"
           chmod 600 "$root/.env"
@@ -80,7 +82,7 @@ jobs:
       - name: Reject nonregular credential paths without blocking
         run: |
           set -euo pipefail
-          awk 'BEGIN{copy=0} /^ROOT="/{copy=1} copy && $0 == "if [[ -f \"./infra/docker-compose.yml\" ]]; then" {exit} copy{print}' install.sh > /tmp/reforge-filetype-preflight.sh
+          awk 'BEGIN{copy=0} /^ROOT="/{copy=1} copy && $0 == "if [[ \"${REFORGE_INSTALLER_REENTERED:-}\" == 1 ]]; then" {exit} copy{print}' install.sh > /tmp/reforge-filetype-preflight.sh
           test -s /tmp/reforge-filetype-preflight.sh
           root="$(mktemp -d)"
           trap 'rm -rf "$root"' EXIT
@@ -116,7 +118,7 @@ jobs:
       - name: Reject hardlinked credentials without altering linked file
         run: |
           set -euo pipefail
-          awk 'BEGIN{copy=0} /^ROOT="/{copy=1} copy && $0 == "if [[ -f \"./infra/docker-compose.yml\" ]]; then" {exit} copy{print}' install.sh > /tmp/reforge-hardlink-preflight.sh
+          awk 'BEGIN{copy=0} /^ROOT="/{copy=1} copy && $0 == "if [[ \"${REFORGE_INSTALLER_REENTERED:-}\" == 1 ]]; then" {exit} copy{print}' install.sh > /tmp/reforge-hardlink-preflight.sh
           test -s /tmp/reforge-hardlink-preflight.sh
           root="$(mktemp -d)"
           trap 'rm -rf "$root"' EXIT
@@ -139,7 +141,7 @@ jobs:
       - name: Reject exposed production credentials without changing them
         run: |
           set -euo pipefail
-          awk 'BEGIN{copy=0} /^ROOT="/{copy=1} copy && $0 == "if [[ -f \"./infra/docker-compose.yml\" ]]; then" {exit} copy{print}' install.sh > /tmp/reforge-private-env-preflight.sh
+          awk 'BEGIN{copy=0} /^ROOT="/{copy=1} copy && $0 == "if [[ \"${REFORGE_INSTALLER_REENTERED:-}\" == 1 ]]; then" {exit} copy{print}' install.sh > /tmp/reforge-private-env-preflight.sh
           test -s /tmp/reforge-private-env-preflight.sh
           root="$(mktemp -d)"
           trap 'rm -rf "$root"' EXIT
@@ -166,7 +168,7 @@ jobs:
       - name: Reject ambiguous persisted credentials before mutation
         run: |
           set -euo pipefail
-          awk 'BEGIN{copy=0} /^ROOT="/{copy=1} copy && $0 == "if [[ -f \"./infra/docker-compose.yml\" ]]; then" {exit} copy{print}' install.sh > /tmp/reforge-credential-preflight.sh
+          awk 'BEGIN{copy=0} /^ROOT="/{copy=1} copy && $0 == "if [[ \"${REFORGE_INSTALLER_REENTERED:-}\" == 1 ]]; then" {exit} copy{print}' install.sh > /tmp/reforge-credential-preflight.sh
           test -s /tmp/reforge-credential-preflight.sh
           root="$(mktemp -d)"
           trap 'rm -rf "$root"' EXIT
@@ -189,7 +191,7 @@ jobs:
           real_root="$(mktemp -d)"
           link_root="${real_root}-link"
           trap 'rm -f "$link_root"; rm -rf "$real_root"' EXIT
-          awk 'BEGIN{copy=0} /^ROOT="/{copy=1} copy && $0 == "if [[ -f \"./infra/docker-compose.yml\" ]]; then" {exit} copy{print}' install.sh > /tmp/reforge-root-preflight.sh
+          awk 'BEGIN{copy=0} /^ROOT="/{copy=1} copy && $0 == "if [[ \"${REFORGE_INSTALLER_REENTERED:-}\" == 1 ]]; then" {exit} copy{print}' install.sh > /tmp/reforge-root-preflight.sh
           ln -s "$real_root" "$link_root"
           if REFORGE_ROOT="$link_root" bash /tmp/reforge-root-preflight.sh; then
             echo "Symlinked install root unexpectedly accepted" >&2
@@ -216,7 +218,7 @@ jobs:
       - name: Reject missing deployed secrets and unrelated populated targets
         run: |
           set -euo pipefail
-          awk 'BEGIN{copy=0} /^ROOT="/{copy=1} copy && $0 == "if [[ -f \"./infra/docker-compose.yml\" ]]; then" {exit} copy{print}' install.sh > /tmp/reforge-missing-env-preflight.sh
+          awk 'BEGIN{copy=0} /^ROOT="/{copy=1} copy && $0 == "if [[ \"${REFORGE_INSTALLER_REENTERED:-}\" == 1 ]]; then" {exit} copy{print}' install.sh > /tmp/reforge-missing-env-preflight.sh
           test -s /tmp/reforge-missing-env-preflight.sh
           root="$(mktemp -d)"
           trap 'rm -rf "$root"' EXIT
@@ -242,7 +244,7 @@ jobs:
         run: |
           set -euo pipefail
           # Run the installer's exact preflight segment without apt, Docker or file copy.
-          awk 'BEGIN{copy=0} /^ROOT="/{copy=1} copy && $0 == "if [[ -f \"./infra/docker-compose.yml\" ]]; then" {exit} copy{print}' install.sh > /tmp/reforge-port-preflight.sh
+          awk 'BEGIN{copy=0} /^ROOT="/{copy=1} copy && $0 == "if [[ \"${REFORGE_INSTALLER_REENTERED:-}\" == 1 ]]; then" {exit} copy{print}' install.sh > /tmp/reforge-port-preflight.sh
           test -s /tmp/reforge-port-preflight.sh
           root="$(mktemp -d)"
           trap 'rm -rf "$root"' EXIT
@@ -345,6 +347,8 @@ jobs:
           cat > /tmp/reforge-health-test.sh <<'EOF'
           set -euo pipefail
           WEB_PORT=5173
+          TLS_CA=/tmp/test-cert
+          TLS_HEALTH_NAME=localhost
           curl() { return 7; }
           sleep() { :; }
           source /tmp/reforge-health-loop.sh
@@ -362,3 +366,21 @@ jobs:
           docker compose --env-file .env.example -f infra/docker-compose.yml config > /tmp/reforge-default.yml
           REFORGE_WEB_PORT=5174 docker compose --env-file .env.example -f infra/docker-compose.yml config > /tmp/reforge-custom.yml
           grep -q 'published: "5174"' /tmp/reforge-custom.yml
+      - name: HTTPS identity and port selection
+        run: |
+          set -euo pipefail
+          bash -n infra/https-setup.sh
+          source infra/https-setup.sh
+          docker() { printf '%s\n' '0.0.0.0:5174->8080/tcp'; }
+          ss() { if [[ "$*" == *5173 ]]; then echo occupied; fi; }
+          test "$(reforge_select_port 5173 '')" = 5175
+          test "$(reforge_select_port 5173 '0.0.0.0:5173')" = 5173
+          root="$(mktemp -d)"
+          trap 'sudo rm -rf "$root"' EXIT
+          sudo bash -c 'source infra/https-setup.sh; reforge_prepare_tls "$1/tls" 10.5.5.207' _ "$root"
+          before="$(sudo sha256sum "$root/tls/server.key")"
+          sudo bash -c 'source infra/https-setup.sh; reforge_prepare_tls "$1/tls" 10.5.5.207' _ "$root"
+          test "$before" = "$(sudo sha256sum "$root/tls/server.key")"
+          test "$(sudo stat -c %a "$root/tls/server.key")" = 640
+          sudo openssl x509 -in "$root/tls/server.crt" -checkip 10.5.5.207 -noout
+          grep -q 'listen 8080 ssl;' apps/web/nginx.conf
