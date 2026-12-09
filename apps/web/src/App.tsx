@@ -24,7 +24,33 @@ const navGroups=[
   {label:"System",items:[["Admin Center",UserCog],["Settings",Settings]]}
 ] as const;
 async function req(path:string,init?:RequestInit){const r=await fetch(API+path,{...init,credentials:"include",headers:{"Content-Type":"application/json",...(init?.headers||{})}});if(!r.ok){let m=r.status+" "+r.statusText;try{const b=await r.json();m=b.detail||b.message||m}catch{}throw new Error(m)}return r.status===204?null:r.json()}
-function uploadFile(path:string,file:File,onProgress?:(n:number)=>void,metadata?:any){return new Promise<any>((resolve,reject)=>{
+async function uploadNewContent(kind:string,file:File,onProgress:((n:number)=>void)|undefined,metadata:any){
+ const transfer=await req("/api/content-transfers",{method:"POST",body:JSON.stringify({kind,name:file.name,size:file.size,metadata})});
+ const endpoint="/api/content-transfers/"+encodeURIComponent(transfer.id);
+ let offset=0;
+ try{
+  while(offset<file.size){
+   const end=Math.min(file.size,offset+transfer.chunk_size);
+   let failure:unknown;
+   for(let attempt=0;attempt<3;attempt++){
+    try{
+     const result=await req(endpoint,{method:"PUT",headers:{"Content-Type":"application/octet-stream","Upload-Offset":String(offset)},body:file.slice(offset,end)});
+     if(result.offset!==end)throw new Error("Unexpected upload offset");
+     offset=end;failure=undefined;break;
+    }catch(e){failure=e;try{const state=await req(endpoint);if(state.offset===end){offset=end;failure=undefined;break}if(state.offset!==offset)throw new Error("Unexpected server offset")}catch{ /* retry bounded */ }}
+   }
+   if(failure)throw failure;
+   onProgress?.(Math.min(99,Math.floor(offset/file.size*100)));
+  }
+  const result=await req(endpoint+"/finish",{method:"POST"});
+  if(!result.path||!result.size)throw new Error("Catalog finalization did not return stored file");
+  onProgress?.(100);return result;
+ }catch(e){try{await req(endpoint,{method:"DELETE"})}catch{}throw e}
+}
+function uploadFile(path:string,file:File,onProgress?:(n:number)=>void,metadata?:any){
+ const kinds:Record<string,string>={"/api/images/upload":"gold","/api/isos/upload":"iso","/api/drivers/upload":"driver","/api/software/upload":"software"};
+ if(kinds[path]&&metadata!==undefined)return uploadNewContent(kinds[path],file,onProgress,metadata);
+ return new Promise<any>((resolve,reject)=>{
  const x=new XMLHttpRequest();x.open("POST",API+path);x.withCredentials=true;
  x.upload.onprogress=e=>{if(e.lengthComputable&&onProgress)onProgress(Math.min(100,Math.round(e.loaded/e.total*100)))};
  x.onload=()=>{let body:any={};try{body=JSON.parse(x.responseText||"{}")}catch{}
