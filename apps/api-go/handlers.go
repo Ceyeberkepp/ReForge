@@ -57,7 +57,7 @@ func (a *App) login(w http.ResponseWriter, r *http.Request) {
 		Value:    s.Token,
 		Path:     "/",
 		HttpOnly: true,
-		Secure:   r.TLS != nil,
+		Secure:   true,
 		SameSite: http.SameSiteStrictMode,
 		MaxAge:   43200,
 	})
@@ -74,7 +74,7 @@ func (a *App) logout(w http.ResponseWriter, r *http.Request) {
 		Value:    "",
 		Path:     "/",
 		HttpOnly: true,
-		Secure:   r.TLS != nil,
+		Secure:   true,
 		SameSite: http.SameSiteStrictMode,
 		MaxAge:   -1,
 	})
@@ -678,7 +678,7 @@ func (a *App) getPXE(w http.ResponseWriter, r *http.Request) {
 	var row PXEConfig
 	if a.db.First(&row, "id = ?", "default").Error != nil {
 		row = PXEConfig{
-			ID: "default", Enabled: true, ServerURL: "http://reforge.local:8080",
+			ID: "default", Enabled: true, ServerURL: a.cfg.AllowedOrigin,
 			BIOSBootFile: "undionly.kpxe", UEFIBootFile: "ipxe.efi",
 			DHCPMode: "existing", BootMenuTimeout: 5,
 			MenuTitle: "ReForge Deployment", DefaultItem: "deploy",

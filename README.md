@@ -91,8 +91,10 @@ The installer:
 Default web address:
 
 ```
-http://SERVER-IP:5173
+https://SERVER-IP:5173
 ```
+
+The published UI port accepts HTTPS only. The installer creates a persistent local certificate with the detected management IP as a SAN and verifies the API over TLS. Trust the certificate on managed clients through an authenticated distribution channel or provision a certificate/key for your DNS name in the protected `.tls` directory before starting the service. A locally generated certificate is not publicly trusted; configure an internet-facing reverse proxy to verify the origin certificate, not to disable TLS verification. Existing PXE clients must be configured to trust the selected issuer and support HTTPS before switching boot URLs. Existing external reverse proxy upstreams must be changed to HTTPS before migration.
 
 ## Hypervisor support
 
@@ -145,7 +147,7 @@ ReForge stores:
 The generated iPXE entry point is:
 
 ```
-http://SERVER:5173/boot/ipxe
+https://SERVER:5173/boot/ipxe
 ```
 
 ReForge can work with an existing DHCP server instead of forcing DHCP replacement.
