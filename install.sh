@@ -256,7 +256,7 @@ if [[ -f .env ]]; then
     exit 1
   fi
   if ! grep -q '^REFORGE_WEB_PORT=' .env; then
-    echo "REFORGE_WEB_PORT=5173" >>.env
+    printf '\nREFORGE_WEB_PORT=5173\n' >>.env
   fi
   ADMINPASS=""
 else
@@ -348,7 +348,7 @@ done
 [[ "${ENABLE_MONGO,,}" == "y" || "${ENABLE_MONGO,,}" == "yes" || "${ENABLE_MONGO}" == "1" ]] && PROFILE+=",mongodb"
 [[ "${ENABLE_NEO4J,,}" == "y" || "${ENABLE_NEO4J,,}" == "yes" || "${ENABLE_NEO4J}" == "1" ]] && PROFILE+=",neo4j"
 
-cat > .env <<EOF
+(umask 077; set -o noclobber; cat > .env) <<EOF
 COMPOSE_PROFILES=${PROFILE}
 REFORGE_DB_DRIVER=${DB_DRIVER}
 REFORGE_DB_DSN=${DB_DSN}
