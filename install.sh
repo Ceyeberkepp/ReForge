@@ -226,7 +226,7 @@ if [[ -f "./infra/docker-compose.yml" ]]; then
   if [[ "$(pwd)" != "${ROOT}" ]]; then
     # Never overwrite a deployed .env with a developer checkout's .env.
     # Copy code and assets while preserving runtime credentials and local Git metadata.
-    tar --exclude='./.env' --exclude='./.git' -cf - . | tar -C "${ROOT}" -xf -
+    tar --exclude='./.env' --exclude='./.git' --exclude='./.tls' -cf - . | tar -C "${ROOT}" -xf -
   fi
 elif [[ ! -f "${ROOT}/infra/docker-compose.yml" ]]; then
   command -v git >/dev/null 2>&1 || {
@@ -243,8 +243,18 @@ elif [[ ! -f "${ROOT}/infra/docker-compose.yml" ]]; then
 fi
 cd "${ROOT}"
 
-HOST_IP="${REFORGE_HOST_IP:-$(hostname -I 2>/dev/null | awk '{print $1}')}"
+source "${ROOT}/infra/https-setup.sh"
+HOST_IP="${REFORGE_HOST_IP:-$(reforge_management_ip)}"
 HOST_IP="${HOST_IP:-127.0.0.1}"
+# Preserve an existing published port owned by this deployment; find a free
+# one if another service now owns the previous port.
+WEB_PORT="$(sed -n 's/^REFORGE_WEB_PORT=//p' .env 2>/dev/null | tail -n 1 || true)"
+if [[ -f .env ]]; then WEB_PORT="${WEB_PORT:-5173}"; else WEB_PORT="${REFORGE_WEB_PORT:-5173}"; fi
+OWN_PORT="$(docker compose --env-file "${ROOT}/.env" -f infra/docker-compose.yml port web 8080 2>/dev/null || true)"
+WEB_PORT="$(reforge_select_port "$WEB_PORT" "$OWN_PORT")"
+export REFORGE_WEB_PORT="$WEB_PORT"
+reforge_prepare_tls "${ROOT}/.tls" "$HOST_IP"
+
 
 echo
 echo "[4/6] Configuring ReForge..."
@@ -255,8 +265,16 @@ if [[ -f .env ]]; then
     echo "Existing .env is incomplete; refusing to overwrite it." >&2
     exit 1
   fi
-  if ! grep -q '^REFORGE_WEB_PORT=' .env; then
-    printf '\nREFORGE_WEB_PORT=5173\n' >>.env
+  if grep -q '^REFORGE_WEB_PORT=' .env; then
+    sed -i "s/^REFORGE_WEB_PORT=.*/REFORGE_WEB_PORT=${WEB_PORT}/" .env
+  else
+    printf '\nREFORGE_WEB_PORT=%s\n' "$WEB_PORT" >>.env
+  fi
+  # Retain the configured host, upgrading only its scheme. Update the port
+  # when the prior origin referred to the local installation.
+  sed -i 's|^REFORGE_ALLOWED_ORIGIN=http://|REFORGE_ALLOWED_ORIGIN=https://|' .env
+  if grep -q "^REFORGE_ALLOWED_ORIGIN=https://${HOST_IP}:" .env; then
+    sed -i "s|^REFORGE_ALLOWED_ORIGIN=https://${HOST_IP}:.*|REFORGE_ALLOWED_ORIGIN=https://${HOST_IP}:${WEB_PORT}|" .env
   fi
   ADMINPASS=""
 else
@@ -266,10 +284,6 @@ else
     echo "REFORGE_WEB_PORT must be an integer from 1024 to 65535." >&2
     exit 1
   fi
-  while ss -H -ltn "sport = :${WEB_PORT}" 2>/dev/null | grep -q .; do
-    (( WEB_PORT < 65535 )) || { echo "No free ReForge web port found." >&2; exit 1; }
-    WEB_PORT=$((WEB_PORT + 1))
-  done
   echo "Selected web port: ${WEB_PORT}"
 echo
 echo "ReForge database"
@@ -371,7 +385,7 @@ NEO4J_AUTH=neo4j/${NEO4JPASS}
 REFORGE_ADMIN_USER=admin
 REFORGE_ADMIN_PASSWORD=${ADMINPASS}
 REFORGE_WORKER_TOKEN=${WORKERTOKEN}
-REFORGE_ALLOWED_ORIGIN=http://${HOST_IP}:${WEB_PORT}
+REFORGE_ALLOWED_ORIGIN=https://${HOST_IP}:${WEB_PORT}
 REFORGE_WEB_PORT=${WEB_PORT}
 VITE_API_URL=
 EOF
@@ -410,10 +424,13 @@ docker compose --env-file "${ROOT}/.env" -f infra/docker-compose.yml ps
 # Test the published web endpoint (which proxies /health) with a bounded retry.
 WEB_PORT="$(sed -n 's/^REFORGE_WEB_PORT=//p' .env | tail -n 1)"
 WEB_PORT="${WEB_PORT:-5173}"
+TLS_HEALTH_NAME="${REFORGE_TLS_HEALTH_NAME:-$HOST_IP}"
+TLS_CA="${REFORGE_TLS_CA_FILE:-${ROOT}/.tls/server.crt}"
 HEALTH_READY=false
 for _ in $(seq 1 30); do
   if curl --noproxy '*' --fail --silent --show-error --max-time 3 \
-      "http://127.0.0.1:${WEB_PORT}/health" 2>/dev/null | grep -q '"status":"ok"'; then
+      --cacert "${TLS_CA}" --connect-to "${TLS_HEALTH_NAME}:${WEB_PORT}:127.0.0.1:${WEB_PORT}" \
+      "https://${TLS_HEALTH_NAME}:${WEB_PORT}/health" 2>/dev/null | grep -q '"status":"ok"'; then
     HEALTH_READY=true
     break
   fi
@@ -428,7 +445,9 @@ echo
 echo "ReForge API health verified through the web endpoint."
 WEB_PORT="$(sed -n 's/^REFORGE_WEB_PORT=//p' .env | tail -n 1)"
 WEB_PORT="${WEB_PORT:-5173}"
-echo "Web UI: http://${HOST_IP}:${WEB_PORT}"
+echo "Web UI: https://${HOST_IP}:${WEB_PORT}"
+echo "TLS certificate: ${ROOT}/.tls/server.crt (trust through an authenticated channel)"
+openssl x509 -in "${ROOT}/.tls/server.crt" -noout -fingerprint -sha256
 echo
 if [[ -n "${ADMINPASS}" ]]; then
   echo "Initial administrator:"
