@@ -228,6 +228,16 @@ if [[ -f "./infra/docker-compose.yml" ]]; then
     # Copy code and assets while preserving runtime credentials and local Git metadata.
     tar --exclude='./.env' --exclude='./.git' --exclude='./.tls' -cf - . | tar -C "${ROOT}" -xf -
   fi
+elif [[ -f "${ROOT}/infra/docker-compose.yml" ]]; then
+  # Download current source for the remote one-click upgrade. Never reset local edits.
+  if [[ ! -d "${ROOT}/.git" ]]; then
+    echo "Existing installation is not a Git checkout; update source manually before upgrading." >&2; exit 1
+  fi
+  if [[ "$(git -C "${ROOT}" branch --show-current)" != main ]] || [[ -n "$(git -C "${ROOT}" status --porcelain --untracked-files=no)" ]]; then
+    echo "Existing checkout is not clean main; resolve local changes before upgrading." >&2; exit 1
+  fi
+  git -C "${ROOT}" fetch --no-tags https://github.com/Ceyeberkepp/ReForge.git main
+  git -C "${ROOT}" merge --ff-only FETCH_HEAD
 elif [[ ! -f "${ROOT}/infra/docker-compose.yml" ]]; then
   command -v git >/dev/null 2>&1 || {
     echo "Git is required for one-command installation." >&2
@@ -244,7 +254,7 @@ fi
 cd "${ROOT}"
 
 source "${ROOT}/infra/https-setup.sh"
-HOST_IP="${REFORGE_HOST_IP:-$(reforge_management_ip)}"
+HOST_IP="${REFORGE_HOST_IP:-$(reforge_management_ip || true)}"
 HOST_IP="${HOST_IP:-127.0.0.1}"
 # Preserve an existing published port owned by this deployment; find a free
 # one if another service now owns the previous port.
