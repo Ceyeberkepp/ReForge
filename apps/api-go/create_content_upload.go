@@ -56,7 +56,7 @@ func (a *App) createContentUpload(kind string) http.HandlerFunc {
 		if _,err:=mr.NextPart();err!=io.EOF{_ = os.Remove(path);writeJSON(w,400,map[string]string{"detail":"invalid multipart upload ending"});return}
 		if r.Context().Err()!=nil{_ = os.Remove(path);return}
 		switch v:=row.(type){
-		case *GoldImage: v.ImagePath=path;v.Checksum=sum
+		case *GoldImage: setUploadedGoldBytes(v,path,sum)
 		case *ISOImage: v.SourcePath=path;v.Checksum=sum
 		case *DriverPack: v.PackagePath=path;v.Checksum=sum
 		case *SoftwarePackage: v.InstallerPath=path
@@ -79,4 +79,11 @@ func contentFileState(path string) string {
 	info,err:=os.Stat(path)
 	if err!=nil||!info.Mode().IsRegular()||info.Size()==0{return "missing"}
 	return "stored"
+}
+
+// Generalization must be attested separately for the newly stored bytes.
+func setUploadedGoldBytes(v *GoldImage,path,sum string) {
+	v.ImagePath=path
+	v.Checksum=sum
+	v.SysprepReady=false
 }
