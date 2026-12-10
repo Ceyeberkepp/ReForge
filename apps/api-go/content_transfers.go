@@ -5,7 +5,8 @@ import (
  "fmt"
  "hash/fnv"
  "io"
- "mime/multipart"
+ "crypto/sha256"
+ "encoding/hex"
  "net/http"
  "os"
  "path/filepath"
@@ -119,19 +120,19 @@ func (a *App) finishContentTransfer(w http.ResponseWriter,r *http.Request){
  f,err:=os.Open(filepath.Join(dir,"data"));if err!=nil{uploadStorageError(w,err);return};defer f.Close()
  info,err:=f.Stat();if err!=nil{uploadStorageError(w,err);return}
  if info.Size()!=t.Size{transferError(w,409,"transfer is not complete");return}
- // Reuse the existing authenticated, checksum-calculating catalog creation path.
- pr,pw:=io.Pipe();defer pr.Close()
- mw:=multipart.NewWriter(pw)
- go func(){
-  err:=mw.WriteField("metadata",string(t.Metadata))
-  if err==nil{var part io.Writer;part,err=mw.CreateFormFile("file",sanitizeUploadName(t.Name));if err==nil{_,err=io.Copy(part,f)}}
-  if err==nil{err=mw.Close()}
-  _=pw.CloseWithError(err)
- }()
- request:=r.Clone(r.Context());request.Body=pr;request.ContentLength=-1
- request.Header.Set("Content-Type",mw.FormDataContentType())
+ row,id,ok:=prepareUploadCatalog(w,t.Kind,t.Metadata);if !ok{return}
+ if err:=a.ensureContentRoot();err!=nil{uploadStorageError(w,err);return}
+ hash:=sha256.New()
+ n,err:=io.Copy(hash,f)
+ if err!=nil{uploadStorageError(w,err);return}
+ if n!=t.Size{transferError(w,409,"staged file size changed");return}
+ if r.Context().Err()!=nil{return}
+ // Link the verified staged inode instead of copying the entire image.
+ // Keep staging until catalog publication succeeds, including ambiguous DB errors.
+ path:=filepath.Join(a.cfg.ContentRoot,t.Kind,id+"-"+uuid.NewString()+"-"+sanitizeUploadName(t.Name))
+ if err:=os.Link(filepath.Join(dir,"data"),path);err!=nil{uploadStorageError(w,err);return}
  response:=&transferResponse{ResponseWriter:w}
- a.createContentUpload(t.Kind)(response,request)
+ a.publishUploadCatalog(response,r,t.Kind,id,row,path,hex.EncodeToString(hash.Sum(nil)),n)
  if response.status==201{if err:=os.RemoveAll(dir);err!=nil{a.log.Error("completed transfer cleanup failed","error",fmt.Sprint(err))}}
 }
 func (a *App) cancelContentTransfer(w http.ResponseWriter,r *http.Request){
