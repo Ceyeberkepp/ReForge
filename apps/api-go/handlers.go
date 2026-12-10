@@ -808,16 +808,19 @@ func (a *App) ipxe(w http.ResponseWriter, r *http.Request) {
 	if p.ShowBackground {
 		fmt.Fprintln(w, "console --picture "+p.ServerURL+"/boot/assets/background ||")
 	}
-	fmt.Fprintln(w, "echo "+p.BrandName)
-	if strings.TrimSpace(p.MenuSubtitle)!="" { fmt.Fprintln(w, "echo "+p.MenuSubtitle) }
-	fmt.Fprintln(w, "menu "+p.MenuTitle)
+	fmt.Fprintln(w, "menu "+pxeMenuText(p.BrandName)+" | "+pxeMenuText(p.MenuTitle))
+	fmt.Fprintln(w, "item --gap -- ==================================================")
+	if strings.TrimSpace(p.MenuSubtitle)!="" { fmt.Fprintln(w, "item --gap -- "+pxeMenuText(p.MenuSubtitle)) }
+	fmt.Fprintln(w, "item --gap -- DEPLOYMENT AND DEVICE MANAGEMENT")
 	if p.ShowDeploy {
 		if p.RequireLogin { fmt.Fprintln(w, "item deploy Install / Capture (Sign in)") } else { fmt.Fprintln(w, "item deploy Deployment portal") }
 	}
 	if p.ShowRegister { fmt.Fprintln(w, "item register Register this device") }
 	if p.ShowDiagnostics { fmt.Fprintln(w, "item diagnostics Diagnostics and inventory") }
-	if p.ShowLocalBoot { fmt.Fprintln(w, "item local Boot local disk") }
-	fmt.Fprintf(w, "choose --default %s --timeout %d target && goto %s\n", p.DefaultItem, timeout, targetVar)
+	fmt.Fprintln(w, "item --gap -- SYSTEM")
+	if p.ShowLocalBoot { fmt.Fprintln(w, "item local Boot installed operating system") }
+	fmt.Fprintln(w, "item --gap -- Arrow keys: navigate | Enter: select | Esc: exit")
+	fmt.Fprintf(w, "choose --default %s --timeout %d target && goto %s || goto local\n", p.DefaultItem, timeout, targetVar)
 	if p.ShowDeploy {
 		fmt.Fprintln(w, ":deploy")
 		if p.RequireLogin {
@@ -843,7 +846,7 @@ func (a *App) ipxe(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprintln(w, "goto local")
 	}
 	fmt.Fprintln(w, ":local")
-	if strings.TrimSpace(p.SupportText)!="" { fmt.Fprintln(w, "echo "+p.SupportText) }
+	if strings.TrimSpace(p.SupportText)!="" { fmt.Fprintln(w, "echo "+pxeMenuText(p.SupportText)) }
 	fmt.Fprintln(w, "exit")
 }
 

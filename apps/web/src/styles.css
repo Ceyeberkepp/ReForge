@@ -270,3 +270,6 @@ input[type="range"]{min-height:42px}
 @media(max-width:575px){.forgeHero{padding:18px}.forgeHero h2{font-size:25px}.forgeSide{grid-template-columns:1fr}.forgeActions{grid-template-columns:repeat(2,minmax(0,1fr))}.forgeMetrics{gap:8px}.forgeMetric{padding:11px!important}.forgeMetric strong{font-size:28px}.forgeMetricIcon{width:30px;height:30px}.complianceRow .sectionHead{flex-wrap:wrap}}
 
 .permissionSections{display:grid;gap:10px;max-height:390px;overflow:auto}.permissionSections fieldset{border:1px solid #9aafbe55;border-radius:8px;padding:10px;margin:0;min-width:0}.permissionSections legend{text-transform:capitalize;font-size:12px;font-weight:700;padding:0 5px}.permissionSections .permissionGrid{margin:0}
+
+/* PXE firmware preview: keep the actual text-menu hierarchy, not a fictitious graphical boot environment. */
+.bootScreen{background-color:#101b2a;border:1px solid #334256;border-radius:12px;padding:28px;min-height:410px}.bootLogo{color:#f58245;letter-spacing:1.5px}.bootTitle{font-size:22px;border-bottom:1px solid #415166;padding-bottom:18px}.bootMenu{gap:9px}.bootMenuItem{padding:12px 14px;border-radius:6px;border:1px solid #344255}.bootMenuItem.selected{background:#293b52;border-color:#f58245;border-left:3px solid #f58245}.bootFooter{color:#a6b6c9}
