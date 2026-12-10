@@ -58,7 +58,7 @@ func prepareUploadCatalog(w http.ResponseWriter,kind string,b []byte)(any,string
 		case "iso": row=&ISOImage{}
 		case "driver": row=&DriverPack{}
 		case "software": row=&SoftwarePackage{}
-		default: http.NotFound(w,r);return
+		default: writeJSON(w,404,map[string]string{"detail":"unknown upload kind"});return nil,"",false
 		}
 		if err:=json.Unmarshal(b,row);err!=nil{writeJSON(w,400,map[string]string{"detail":"invalid upload metadata"});return nil,"",false}
 		id:=uuid.NewString()
