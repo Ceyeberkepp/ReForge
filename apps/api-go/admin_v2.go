@@ -205,19 +205,24 @@ func (a *App) pxeCatalog(w http.ResponseWriter,r *http.Request){
 	perms:=a.userPermissions(u)
 	w.Header().Set("Content-Type","text/plain")
 	fmt.Fprintln(w,"#!ipxe")
-	fmt.Fprintln(w,"menu ReForge Deployment Portal")
+	fmt.Fprintln(w,"menu ReForge | Deployment Center")
+	fmt.Fprintln(w,"item --gap -- ==================================================")
+	fmt.Fprintln(w,"item --gap -- STEP 1 / SELECT INSTALLATION SOURCE")
 	if perms["pxe.install"] {
-		if perms["pxe.iso"] { fmt.Fprintln(w,"item install-iso Install from ISO") }
-		if perms["pxe.gold"] { fmt.Fprintln(w,"item install-gold Deploy Gold Image") }
-		if perms["pxe.clone"] { fmt.Fprintln(w,"item install-clone Deploy Clone Image") }
+		if perms["pxe.iso"] { fmt.Fprintln(w,"item install-iso ISO Image - Install operating system") }
+		if perms["pxe.gold"] { fmt.Fprintln(w,"item install-gold Gold Image - Deploy prepared system") }
+		if perms["pxe.clone"] { fmt.Fprintln(w,"item install-clone Clone Image - Same-device recovery") }
 	}
 	if perms["pxe.capture"] {
+		fmt.Fprintln(w,"item --gap -- IMAGE CAPTURE")
 		if perms["pxe.gold"] { fmt.Fprintln(w,"item capture-gold Capture as Gold Image") }
 		if perms["pxe.clone"] { fmt.Fprintln(w,"item capture-clone Capture as Clone Image") }
 	}
 	if perms["pxe.diagnostics"] { fmt.Fprintln(w,"item diagnostics Diagnostics") }
-	fmt.Fprintln(w,"item local Boot local disk")
-	fmt.Fprintln(w,"choose action && goto ${action}")
+	fmt.Fprintln(w,"item --gap -- SYSTEM")
+	fmt.Fprintln(w,"item local Boot installed operating system")
+	fmt.Fprintln(w,"item --gap -- Arrow keys: navigate | Enter: select | Esc: exit")
+	fmt.Fprintln(w,"choose --default local action && goto ${action} || goto local")
 	if perms["pxe.install"]&&perms["pxe.iso"] {
 		fmt.Fprintln(w,":install-iso")
 		fmt.Fprintf(w,"chain %s/boot/sources.ipxe?type=iso&token=%s&mac=${net0/mac}&uuid=${uuid} || goto local\n",a.pxeServerURL(),token)
@@ -270,22 +275,22 @@ func (a *App) pxeSources(w http.ResponseWriter,r *http.Request){
 	w.Header().Set("Content-Type","text/plain")
 	fmt.Fprintln(w,"#!ipxe")
 	if p.ShowBackground { fmt.Fprintln(w,"console --picture "+a.pxeServerURL()+"/boot/assets/background ||") }
-	if strings.TrimSpace(p.BrandName)!="" { fmt.Fprintln(w,"echo "+p.BrandName) }
-	fmt.Fprintln(w,"echo "+title)
-	if subtitle!="" { fmt.Fprintln(w,"echo "+subtitle) }
-	fmt.Fprintf(w,"menu Select %s source\n",strings.ToUpper(typ))
+	fmt.Fprintln(w,"menu ReForge | "+pxeMenuText(title))
+	fmt.Fprintln(w,"item --gap -- ==================================================")
+	fmt.Fprintf(w,"item --gap -- STEP 2 / SELECT %s IMAGE\n",strings.ToUpper(pxeMenuText(typ)))
+	if subtitle!="" { fmt.Fprintln(w,"item --gap -- "+pxeMenuText(subtitle)) }
 	count:=0
 	switch typ{
 	case "iso":
 		var rows []ISOImage
 		a.db.Where("enabled = ?",true).Order("name").Find(&rows)
-		for _,x:=range rows{fmt.Fprintf(w,"item %s %s %s\n",x.ID,x.Name,x.Version);count++}
+		for _,x:=range rows{if contentFileState(x.SourcePath)!="stored"{continue};fmt.Fprintf(w,"item %s %s %s\n",x.ID,pxeMenuText(x.Name),pxeMenuText(x.Version));count++}
 	case "gold":
 		var rows []GoldImage
 		a.db.Order("name").Find(&rows)
 		for _,x:=range rows{
 			if validateFreshDeploymentImage(x)!=nil { continue }
-			fmt.Fprintf(w,"item %s %s v%s\n",x.ID,x.Name,x.ImageVersion);count++
+			if contentFileState(x.ImagePath)!="stored"{continue};fmt.Fprintf(w,"item %s %s v%s\n",x.ID,pxeMenuText(x.Name),pxeMenuText(x.ImageVersion));count++
 		}
 	case "clone":
 		macRaw:=r.URL.Query().Get("mac")
@@ -299,14 +304,15 @@ func (a *App) pxeSources(w http.ResponseWriter,r *http.Request){
 		if err==nil && host.ID!="" {
 			var rows []CloneImage
 			a.db.Where("enabled = ? AND source_host_id = ?",true,host.ID).Order("name").Find(&rows)
-			for _,x:=range rows{fmt.Fprintf(w,"item %s %s\n",x.ID,x.Name);count++}
+			for _,x:=range rows{fmt.Fprintf(w,"item %s %s\n",x.ID,pxeMenuText(x.Name));count++}
 		}
 	default:
 		w.WriteHeader(http.StatusBadRequest);return
 	}
 	if count==0 { fmt.Fprintln(w,"item none No deployment sources available") }
-	fmt.Fprintln(w,"item cancel Cancel")
-	fmt.Fprintln(w,"choose source && goto selected")
+	fmt.Fprintln(w,"item --gap -- NAVIGATION")
+	fmt.Fprintln(w,"item cancel Exit to local boot")
+	fmt.Fprintln(w,"choose --default cancel source && goto selected || exit")
 	fmt.Fprintln(w,":selected")
 	fmt.Fprintln(w,"iseq ${source} cancel && exit ||")
 	fmt.Fprintln(w,"iseq ${source} none && exit ||")
