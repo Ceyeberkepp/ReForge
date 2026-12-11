@@ -108,6 +108,8 @@ func (a *App) appendContentTransfer(w http.ResponseWriter,r *http.Request){
  if err==nil&&n==expected{err=f.Sync()}
  if err!=nil||n!=expected||r.Context().Err()!=nil{
   if rollback:=f.Truncate(offset);rollback!=nil{uploadStorageError(w,rollback);return}
+  // Persist rollback before allowing a retry to observe the restored offset.
+  if rollback:=f.Sync();rollback!=nil{uploadStorageError(w,rollback);return}
   if err!=nil{uploadStorageError(w,err)}else{transferError(w,400,"incomplete chunk")};return
  }
  writeJSON(w,200,map[string]any{"offset":offset+n})
