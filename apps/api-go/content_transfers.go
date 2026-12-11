@@ -1,6 +1,7 @@
 package main
 
 import (
+ "context"
  "encoding/json"
  "fmt"
  "hash/fnv"
@@ -112,6 +113,13 @@ func (a *App) appendContentTransfer(w http.ResponseWriter,r *http.Request){
  }
  writeJSON(w,200,map[string]any{"offset":offset+n})
 }
+// Stop hashing large staged images when the requesting client disconnects.
+type transferContextReader struct { ctx context.Context; reader io.Reader }
+func (r transferContextReader) Read(p []byte)(int,error){
+ if err:=r.ctx.Err();err!=nil{return 0,err}
+ return r.reader.Read(p)
+}
+
 type transferResponse struct{http.ResponseWriter;status int}
 func (w *transferResponse) WriteHeader(s int){w.status=s;w.ResponseWriter.WriteHeader(s)}
 func (a *App) finishContentTransfer(w http.ResponseWriter,r *http.Request){
@@ -123,8 +131,8 @@ func (a *App) finishContentTransfer(w http.ResponseWriter,r *http.Request){
  row,id,ok:=prepareUploadCatalog(w,t.Kind,t.Metadata);if !ok{return}
  if err:=a.ensureContentRoot();err!=nil{uploadStorageError(w,err);return}
  hash:=sha256.New()
- n,err:=io.Copy(hash,f)
- if err!=nil{uploadStorageError(w,err);return}
+ n,err:=io.Copy(hash,transferContextReader{ctx:r.Context(),reader:f})
+ if err!=nil{if r.Context().Err()==nil{uploadStorageError(w,err)};return}
  if n!=t.Size{transferError(w,409,"staged file size changed");return}
  if r.Context().Err()!=nil{return}
  // Link the verified staged inode instead of copying the entire image.
