@@ -86,10 +86,15 @@ func (a *App) openContentTransfer(w http.ResponseWriter,r *http.Request)(content
  if uploadPermission(t.Kind)==""||!a.requireAdminPermission(w,r,uploadPermission(t.Kind)){return t,"",false}
  return t,dir,true
 }
+// A partial non-final chunk cannot be a committed resume boundary.
+func validTransferOffset(offset, size int64) bool {
+ return offset >= 0 && offset <= size && (offset == size || offset%transferChunkBytes == 0)
+}
 func (a *App) contentTransferStatus(w http.ResponseWriter,r *http.Request){
  lock:=transferMutex(chi.URLParam(r,"id"));lock.Lock();defer lock.Unlock()
  t,dir,ok:=a.openContentTransfer(w,r);if !ok{return}
  info,err:=os.Stat(filepath.Join(dir,"data"));if err!=nil{uploadStorageError(w,err);return}
+ if !validTransferOffset(info.Size(),t.Size){transferError(w,409,"staged upload has an incomplete chunk; cancel and restart");return}
  writeJSON(w,200,map[string]any{"offset":info.Size(),"size":t.Size})
 }
 func (a *App) appendContentTransfer(w http.ResponseWriter,r *http.Request){
@@ -99,6 +104,7 @@ func (a *App) appendContentTransfer(w http.ResponseWriter,r *http.Request){
  if err!=nil||offset<0{transferError(w,400,"invalid upload offset");return}
  f,err:=os.OpenFile(filepath.Join(dir,"data"),os.O_WRONLY,0600);if err!=nil{uploadStorageError(w,err);return};defer f.Close()
  info,err:=f.Stat();if err!=nil{uploadStorageError(w,err);return}
+ if !validTransferOffset(info.Size(),t.Size){transferError(w,409,"staged upload has an incomplete chunk; cancel and restart");return}
  if offset!=info.Size(){writeJSON(w,409,map[string]any{"detail":"upload offset changed","offset":info.Size()});return}
  expected:=min(transferChunkBytes,t.Size-offset)
  if expected<=0||r.ContentLength!=expected{transferError(w,400,"invalid chunk length");return}
