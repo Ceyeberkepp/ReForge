@@ -113,6 +113,15 @@ func (a *App) appendContentTransfer(w http.ResponseWriter,r *http.Request){
  }
  writeJSON(w,200,map[string]any{"offset":offset+n})
 }
+// Stop hashing large staged images promptly when the finalization request is canceled.
+type transferContextReader struct {
+ r *http.Request
+ reader io.Reader
+}
+func (c transferContextReader) Read(p []byte)(int,error){
+ if err:=c.r.Context().Err();err!=nil{return 0,err}
+ return c.reader.Read(p)
+}
 type transferResponse struct{http.ResponseWriter;status int}
 func (w *transferResponse) WriteHeader(s int){w.status=s;w.ResponseWriter.WriteHeader(s)}
 func (a *App) finishContentTransfer(w http.ResponseWriter,r *http.Request){
@@ -124,7 +133,8 @@ func (a *App) finishContentTransfer(w http.ResponseWriter,r *http.Request){
  row,id,ok:=prepareUploadCatalog(w,t.Kind,t.Metadata);if !ok{return}
  if err:=a.ensureContentRoot();err!=nil{uploadStorageError(w,err);return}
  hash:=sha256.New()
- n,err:=io.Copy(hash,f)
+ n,err:=io.Copy(hash,transferContextReader{r:r,reader:f})
+ if r.Context().Err()!=nil{return}
  if err!=nil{uploadStorageError(w,err);return}
  if n!=t.Size{transferError(w,409,"staged file size changed");return}
  if r.Context().Err()!=nil{return}
