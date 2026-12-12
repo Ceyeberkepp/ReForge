@@ -96,6 +96,7 @@ services:
       REFORGE_ALLOW_INSECURE_LDAP: "false"
       REFORGE_ENTITLEMENT_PUBLIC_KEY: ${REFORGE_ENTITLEMENT_PUBLIC_KEY:-}
       REFORGE_CONTENT_ROOT: /var/lib/reforge/content
+      REFORGE_REMOTE_IMAGE_ENABLED: ${REFORGE_REMOTE_IMAGE_ENABLED:-false}
     volumes:
       - reforge-content:/var/lib/reforge/content
     expose:

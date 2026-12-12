@@ -150,6 +150,8 @@ type DeploymentJob struct {
 	HostID           string    `gorm:"index"`
 	ImageID          string    `gorm:"index"`
 	ImageApproval    string    `gorm:"size:64" json:"-"`
+	RemoteImageHash string `gorm:"size:64" json:"-"`
+	RemoteImageExpires *time.Time `json:"-"`
 	DepartmentID     *string   `gorm:"index"`
 	OptionalSoftware JSONList  `gorm:"type:text"`
 	Status           string    `gorm:"index;size:20"`
