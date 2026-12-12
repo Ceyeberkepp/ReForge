@@ -1,0 +1,44 @@
+package main
+
+import (
+ "os"
+ "path/filepath"
+ "testing"
+)
+
+func TestPendingChunkRecovery(t *testing.T) {
+ for _, tc := range []struct{name string; extra int64}{
+  {"empty",0},{"partial",123},{"complete",transferChunkBytes},
+ } {
+  t.Run(tc.name,func(t *testing.T){
+   dir:=t.TempDir()
+   path:=filepath.Join(dir,"data")
+   f,err:=os.Create(path);if err!=nil{t.Fatal(err)}
+   if err=f.Truncate(transferChunkBytes);err!=nil{t.Fatal(err)}
+   if _,err=f.WriteAt([]byte("keep"),0);err!=nil{t.Fatal(err)}
+   if err=f.Sync();err!=nil{t.Fatal(err)}
+   if err=beginPendingChunk(dir,transferChunkBytes);err!=nil{t.Fatal(err)}
+   if err=f.Truncate(transferChunkBytes+tc.extra);err!=nil{t.Fatal(err)}
+   if err=f.Close();err!=nil{t.Fatal(err)}
+   for i:=0;i<2;i++ {
+    if err=recoverPendingChunk(dir,2*transferChunkBytes);err!=nil{t.Fatal(err)}
+   }
+   info,err:=os.Stat(path);if err!=nil{t.Fatal(err)}
+   if info.Size()!=transferChunkBytes{t.Fatalf("offset %d",info.Size())}
+   f,err=os.Open(path);if err!=nil{t.Fatal(err)}
+   defer f.Close()
+   b:=make([]byte,4)
+   if _,err=f.ReadAt(b,0);err!=nil||string(b)!="keep"{t.Fatalf("committed bytes changed: %q %v",b,err)}
+   if _,err=os.Stat(filepath.Join(dir,"pending"));!os.IsNotExist(err){t.Fatalf("journal not removed: %v",err)}
+  })
+ }
+}
+
+func TestPendingChunkRejectsInvalidJournal(t *testing.T){
+ dir:=t.TempDir()
+ path:=filepath.Join(dir,"data")
+ if err:=os.WriteFile(path,[]byte("keep"),0600);err!=nil{t.Fatal(err)}
+ if err:=os.WriteFile(filepath.Join(dir,"pending"),[]byte("3"),0600);err!=nil{t.Fatal(err)}
+ if err:=recoverPendingChunk(dir,transferChunkBytes);err==nil{t.Fatal("invalid offset accepted")}
+ b,err:=os.ReadFile(path);if err!=nil||string(b)!="keep"{t.Fatalf("data changed: %q %v",b,err)}
+}
