@@ -142,6 +142,14 @@ func (a *App) finishContentTransfer(w http.ResponseWriter,r *http.Request){
  // Keep staging until catalog publication succeeds, including ambiguous DB errors.
  path:=filepath.Join(a.cfg.ContentRoot,t.Kind,id+"-"+uuid.NewString()+"-"+sanitizeUploadName(t.Name))
  if err:=os.Link(filepath.Join(dir,"data"),path);err!=nil{uploadStorageError(w,err);return}
+ // Persist the new directory entry before publishing a catalog reference.
+ // A successful link alone does not guarantee survival of a power loss.
+ parent,err:=os.Open(filepath.Dir(path))
+ if err!=nil{_ = os.Remove(path);uploadStorageError(w,err);return}
+ err=parent.Sync()
+ closeErr:=parent.Close()
+ if err==nil{err=closeErr}
+ if err!=nil{_ = os.Remove(path);uploadStorageError(w,err);return}
  response:=&transferResponse{ResponseWriter:w}
  a.publishUploadCatalog(response,r,t.Kind,id,row,path,hex.EncodeToString(hash.Sum(nil)),n)
  if response.status==201{if err:=os.RemoveAll(dir);err!=nil{a.log.Error("completed transfer cleanup failed","error",fmt.Sprint(err))}}
