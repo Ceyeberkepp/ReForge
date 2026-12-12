@@ -45,6 +45,8 @@ func main() {
 
 	router.Get("/health", app.health)
 	router.Post("/api/auth/login", app.login)
+	router.Post("/api/agents/enroll", app.enrollEndpoint)
+	router.Post("/api/agents/check-in", app.endpointCheckIn)
 
 	router.Get("/boot/ipxe", app.ipxe)
 	router.Get("/boot/deploy.ipxe", app.deployIPXE)
@@ -94,6 +96,9 @@ func main() {
 		protected.Post("/api/software/{id}/file", app.withPermission("software.write", app.uploadSoftware))
 
 		protected.Get("/api/hosts", app.withPermission("hosts.read", app.listHosts))
+		protected.Get("/api/agents", app.withPermission("hosts.read", app.listEndpointAgents))
+		protected.Post("/api/hosts/{id}/agent-enrollment", app.issueEndpointEnrollment)
+		protected.Delete("/api/hosts/{id}/agent", app.revokeEndpointAgent)
 		protected.Post("/api/hosts", app.withPermission("hosts.write", app.saveHost))
 		protected.Put("/api/hosts/{id}", app.withPermission("hosts.write", app.saveHost))
 		protected.Delete("/api/hosts/{id}", app.withPermission("hosts.delete", app.deleteHost))
