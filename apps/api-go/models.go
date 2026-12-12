@@ -210,6 +210,9 @@ type User struct {
 	ID           string    `gorm:"primaryKey" json:"id"`
 	Username     string    `gorm:"uniqueIndex;size:120" json:"username"`
 	PasswordHash string    `json:"-"`
+	MFASecret string `json:"-"`
+	MFALastStep int64 `json:"-"`
+	MFAEnabled bool `json:"mfa_enabled"`
 	DisplayName string `gorm:"size:120" json:"display_name"`
 	Email string `gorm:"size:254" json:"email"`
 	Role         string    `gorm:"size:40" json:"role"`
@@ -362,7 +365,7 @@ func migrate(db *gorm.DB) error {
 	return db.AutoMigrate(
 		&GoldImage{}, &SoftwarePackage{}, &DriverPack{}, &Department{}, &Host{},
 		&DirectoryConfig{}, &DeploymentJob{}, &PXEConfig{},
-		&AuditEvent{}, &User{}, &UserGroup{}, &ISOImage{}, &CloneImage{}, &BrandingAsset{}, &PXETask{}, &PXEAccessToken{}, &Session{}, &ComplianceReview{},
+		&AuditEvent{}, &User{}, &UserGroup{}, &ISOImage{}, &CloneImage{}, &BrandingAsset{}, &PXETask{}, &PXEAccessToken{}, &Session{}, &ComplianceReview{}, &MFAEnrollment{}, &MFARecovery{},
 	)
 }
 
