@@ -90,9 +90,40 @@ func (a *App) openContentTransfer(w http.ResponseWriter,r *http.Request)(content
 func validTransferOffset(offset, size int64) bool {
  return offset >= 0 && offset <= size && (offset == size || offset%transferChunkBytes == 0)
 }
+// A durable intent precedes every chunk write. Recovery discards only bytes
+// beyond the last acknowledged offset, never a published image.
+func syncTransferDir(dir string) error {
+ d,err:=os.Open(dir);if err!=nil{return err};defer d.Close()
+ return d.Sync()
+}
+func recoverPendingChunk(dir string,size int64) error {
+ marker:=filepath.Join(dir,"pending")
+ b,err:=os.ReadFile(marker)
+ if os.IsNotExist(err){return syncTransferDir(dir)}
+ if err!=nil{return err}
+ offset,err:=strconv.ParseInt(string(b),10,64)
+ if err!=nil||!validTransferOffset(offset,size)||offset==size{return fmt.Errorf("invalid pending chunk journal")}
+ f,err:=os.OpenFile(filepath.Join(dir,"data"),os.O_WRONLY,0600);if err!=nil{return err};defer f.Close()
+ info,err:=f.Stat();if err!=nil{return err}
+ if info.Size()<offset||info.Size()>offset+min(transferChunkBytes,size-offset){return fmt.Errorf("invalid pending chunk size")}
+ if err=f.Truncate(offset);err!=nil{return err}
+ if err=f.Sync();err!=nil{return err}
+ if err=os.Remove(marker);err!=nil{return err}
+ return syncTransferDir(dir)
+}
+func beginPendingChunk(dir string,offset int64) error {
+ tmp:=filepath.Join(dir,"pending.tmp")
+ f,err:=os.OpenFile(tmp,os.O_WRONLY|os.O_CREATE|os.O_TRUNC,0600);if err!=nil{return err}
+ _,err=f.WriteString(strconv.FormatInt(offset,10))
+ if err==nil{err=f.Sync()}
+ closeErr:=f.Close();if err==nil{err=closeErr};if err!=nil{return err}
+ if err=os.Rename(tmp,filepath.Join(dir,"pending"));err!=nil{return err}
+ return syncTransferDir(dir)
+}
 func (a *App) contentTransferStatus(w http.ResponseWriter,r *http.Request){
  lock:=transferMutex(chi.URLParam(r,"id"));lock.Lock();defer lock.Unlock()
  t,dir,ok:=a.openContentTransfer(w,r);if !ok{return}
+ if err:=recoverPendingChunk(dir,t.Size);err!=nil{uploadStorageError(w,err);return}
  info,err:=os.Stat(filepath.Join(dir,"data"));if err!=nil{uploadStorageError(w,err);return}
  if !validTransferOffset(info.Size(),t.Size){transferError(w,409,"staged upload has an incomplete chunk; cancel and restart");return}
  writeJSON(w,200,map[string]any{"offset":info.Size(),"size":t.Size})
@@ -100,6 +131,7 @@ func (a *App) contentTransferStatus(w http.ResponseWriter,r *http.Request){
 func (a *App) appendContentTransfer(w http.ResponseWriter,r *http.Request){
  lock:=transferMutex(chi.URLParam(r,"id"));lock.Lock();defer lock.Unlock()
  t,dir,ok:=a.openContentTransfer(w,r);if !ok{return}
+ if err:=recoverPendingChunk(dir,t.Size);err!=nil{uploadStorageError(w,err);return}
  offset,err:=strconv.ParseInt(r.Header.Get("Upload-Offset"),10,64)
  if err!=nil||offset<0{transferError(w,400,"invalid upload offset");return}
  f,err:=os.OpenFile(filepath.Join(dir,"data"),os.O_WRONLY,0600);if err!=nil{uploadStorageError(w,err);return};defer f.Close()
@@ -109,6 +141,7 @@ func (a *App) appendContentTransfer(w http.ResponseWriter,r *http.Request){
  expected:=min(transferChunkBytes,t.Size-offset)
  if expected<=0||r.ContentLength!=expected{transferError(w,400,"invalid chunk length");return}
  if _,err=f.Seek(offset,io.SeekStart);err!=nil{uploadStorageError(w,err);return}
+ if err:=beginPendingChunk(dir,offset);err!=nil{uploadStorageError(w,err);return}
  r.Body=http.MaxBytesReader(w,r.Body,expected)
  n,err:=io.Copy(f,r.Body)
  if err==nil&&n==expected{err=f.Sync()}
@@ -117,6 +150,8 @@ func (a *App) appendContentTransfer(w http.ResponseWriter,r *http.Request){
   if rollback:=f.Sync();rollback!=nil{uploadStorageError(w,rollback);return}
   if err!=nil{uploadStorageError(w,err)}else{transferError(w,400,"incomplete chunk")};return
  }
+ if err:=os.Remove(filepath.Join(dir,"pending"));err!=nil{uploadStorageError(w,err);return}
+ if err:=syncTransferDir(dir);err!=nil{uploadStorageError(w,err);return}
  writeJSON(w,200,map[string]any{"offset":offset+n})
 }
 // Stop hashing large staged images promptly when the finalization request is canceled.
@@ -133,6 +168,7 @@ func (w *transferResponse) WriteHeader(s int){w.status=s;w.ResponseWriter.WriteH
 func (a *App) finishContentTransfer(w http.ResponseWriter,r *http.Request){
  lock:=transferMutex(chi.URLParam(r,"id"));lock.Lock();defer lock.Unlock()
  t,dir,ok:=a.openContentTransfer(w,r);if !ok{return}
+ if err:=recoverPendingChunk(dir,t.Size);err!=nil{uploadStorageError(w,err);return}
  f,err:=os.Open(filepath.Join(dir,"data"));if err!=nil{uploadStorageError(w,err);return};defer f.Close()
  info,err:=f.Stat();if err!=nil{uploadStorageError(w,err);return}
  if info.Size()!=t.Size{transferError(w,409,"transfer is not complete");return}
