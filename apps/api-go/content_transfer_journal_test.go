@@ -42,3 +42,10 @@ func TestPendingChunkRejectsInvalidJournal(t *testing.T){
  if err:=recoverPendingChunk(dir,transferChunkBytes);err==nil{t.Fatal("invalid offset accepted")}
  b,err:=os.ReadFile(path);if err!=nil||string(b)!="keep"{t.Fatalf("data changed: %q %v",b,err)}
 }
+
+func TestWriteNewTransferFilePreservesExisting(t *testing.T) {
+ path:=filepath.Join(t.TempDir(),"metadata")
+ if err:=writeNewTransferFile(path,[]byte("original"));err!=nil{t.Fatal(err)}
+ if err:=writeNewTransferFile(path,[]byte("replacement"));!os.IsExist(err){t.Fatalf("expected existing-file error: %v",err)}
+ b,err:=os.ReadFile(path);if err!=nil||string(b)!="original"{t.Fatalf("session changed: %q %v",b,err)}
+}

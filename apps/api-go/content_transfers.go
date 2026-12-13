@@ -71,10 +71,23 @@ func (a *App) startContentTransfer(w http.ResponseWriter,r *http.Request) {
  if count>=32{transferError(w,429,"too many pending uploads; cancel unused transfers");return}
  id:=uuid.NewString();dir:=filepath.Join(root,id)
  if err:=os.Mkdir(dir,0700);err!=nil{uploadStorageError(w,err);return}
- b,err:=json.Marshal(t);if err==nil{err=os.WriteFile(filepath.Join(dir,"metadata"),b,0600)}
- if err==nil{err=os.WriteFile(filepath.Join(dir,"data"),nil,0600)}
+ b,err:=json.Marshal(t);if err==nil{err=writeNewTransferFile(filepath.Join(dir,"metadata"),b)}
+ if err==nil{err=writeNewTransferFile(filepath.Join(dir,"data"),nil)}
+ if err==nil{err=syncTransferDir(dir)}
+ if err==nil{err=syncTransferDir(root)}
+ if err==nil{err=syncTransferDir(filepath.Dir(root))}
  if err!=nil{_ = os.RemoveAll(dir);uploadStorageError(w,err);return}
  writeJSON(w,201,map[string]any{"id":id,"offset":0,"chunk_size":transferChunkBytes})
+}
+// Persist session files before acknowledging creation so a restart can resume them.
+func writeNewTransferFile(path string, data []byte) error {
+ f,err:=os.OpenFile(path,os.O_WRONLY|os.O_CREATE|os.O_EXCL,0600)
+ if err!=nil{return err}
+ _,err=f.Write(data)
+ if err==nil{err=f.Sync()}
+ closeErr:=f.Close()
+ if err==nil{err=closeErr}
+ return err
 }
 func (a *App) openContentTransfer(w http.ResponseWriter,r *http.Request)(contentTransfer,string,bool){
  var t contentTransfer
