@@ -194,12 +194,12 @@ func (a *App) finishContentTransfer(w http.ResponseWriter,r *http.Request){
  if r.Context().Err()!=nil{return}
  // Link the verified staged inode instead of copying the entire image.
  // Keep staging until catalog publication succeeds, including ambiguous DB errors.
- path:=filepath.Join(a.cfg.ContentRoot,t.Kind,id+"-"+uuid.NewString()+"-"+sanitizeUploadName(t.Name))
- if err:=os.Link(filepath.Join(dir,"data"),path);err!=nil{uploadStorageError(w,err);return}
+ path:=filepath.Join(a.cfg.ContentRoot,t.Kind,id+"-"+filepath.Base(dir)+"-"+sanitizeUploadName(t.Name))
+ if err:=linkTransferImage(filepath.Join(dir,"data"),path);err!=nil{uploadStorageError(w,err);return}
  // Persist the new directory entry before publishing a catalog reference.
  // A successful link alone does not guarantee survival of a power loss.
  parent,err:=os.Open(filepath.Dir(path))
- if err!=nil{_ = os.Remove(path);uploadStorageError(w,err);return}
+ if err!=nil{uploadStorageError(w,err);return}
  err=parent.Sync()
  closeErr:=parent.Close()
  if err==nil{err=closeErr}
@@ -221,4 +221,15 @@ func transferExpired(dir string, now time.Time) bool {
  info,err:=os.Stat(filepath.Join(dir,"data"))
  if os.IsNotExist(err){info,err=os.Stat(dir)}
  return err==nil && now.Sub(info.ModTime())>7*24*time.Hour
+}
+
+// A retry may reuse only the exact staged inode, never an unrelated file.
+func linkTransferImage(source, destination string) error {
+ if err:=os.Link(source,destination);err!=nil {
+  if !os.IsExist(err){return err}
+  src,srcErr:=os.Lstat(source);if srcErr!=nil{return srcErr}
+  dst,dstErr:=os.Lstat(destination);if dstErr!=nil{return dstErr}
+  if !src.Mode().IsRegular()||!dst.Mode().IsRegular()||!os.SameFile(src,dst){return err}
+ }
+ return nil
 }
