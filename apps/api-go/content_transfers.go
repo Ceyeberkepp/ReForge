@@ -203,7 +203,8 @@ func (a *App) finishContentTransfer(w http.ResponseWriter,r *http.Request){
  err=parent.Sync()
  closeErr:=parent.Close()
  if err==nil{err=closeErr}
- if err!=nil{_ = os.Remove(path);uploadStorageError(w,err);return}
+ // A previous attempt may already have published this inode. Never unlink it here.
+ if err!=nil{uploadStorageError(w,err);return}
  response:=&transferResponse{ResponseWriter:w}
  a.publishUploadCatalog(response,r,t.Kind,id,row,path,hex.EncodeToString(hash.Sum(nil)),n)
  if response.status==201{if err:=os.RemoveAll(dir);err!=nil{a.log.Error("completed transfer cleanup failed","error",fmt.Sprint(err))}}
