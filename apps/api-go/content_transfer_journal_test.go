@@ -1,6 +1,7 @@
 package main
 
 import (
+ "time"
  "os"
  "path/filepath"
  "testing"
@@ -48,4 +49,19 @@ func TestWriteNewTransferFilePreservesExisting(t *testing.T) {
  if err:=writeNewTransferFile(path,[]byte("original"));err!=nil{t.Fatal(err)}
  if err:=writeNewTransferFile(path,[]byte("replacement"));!os.IsExist(err){t.Fatalf("expected existing-file error: %v",err)}
  b,err:=os.ReadFile(path);if err!=nil||string(b)!="original"{t.Fatalf("session changed: %q %v",b,err)}
+}
+
+func TestTransferExpiryIncompleteSession(t *testing.T) {
+ dir:=t.TempDir()
+ now:=time.Now()
+ old:=now.Add(-8*24*time.Hour)
+ if transferExpired(dir,now){t.Fatal("fresh incomplete session expired")}
+ if err:=os.Chtimes(dir,old,old);err!=nil{t.Fatal(err)}
+ if !transferExpired(dir,now){t.Fatal("abandoned incomplete session retained")}
+ data:=filepath.Join(dir,"data")
+ if err:=os.WriteFile(data,[]byte("keep"),0600);err!=nil{t.Fatal(err)}
+ if err:=os.Chtimes(dir,old,old);err!=nil{t.Fatal(err)}
+ if transferExpired(dir,now){t.Fatal("fresh data expired")}
+ if err:=os.Chtimes(data,old,old);err!=nil{t.Fatal(err)}
+ if !transferExpired(dir,now){t.Fatal("old data not expired")}
 }
