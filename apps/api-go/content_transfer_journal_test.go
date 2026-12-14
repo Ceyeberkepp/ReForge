@@ -65,3 +65,15 @@ func TestTransferExpiryIncompleteSession(t *testing.T) {
  if err:=os.Chtimes(data,old,old);err!=nil{t.Fatal(err)}
  if !transferExpired(dir,now){t.Fatal("old data not expired")}
 }
+
+func TestLinkTransferImageRetry(t *testing.T) {
+ dir:=t.TempDir()
+ src:=filepath.Join(dir,"data")
+ dst:=filepath.Join(dir,"published")
+ if err:=os.WriteFile(src,[]byte("image"),0600);err!=nil{t.Fatal(err)}
+ for i:=0;i<2;i++ {if err:=linkTransferImage(src,dst);err!=nil{t.Fatal(err)}}
+ other:=filepath.Join(dir,"other")
+ if err:=os.WriteFile(other,[]byte("existing"),0600);err!=nil{t.Fatal(err)}
+ if err:=linkTransferImage(src,other);err==nil{t.Fatal("unrelated destination accepted")}
+ b,err:=os.ReadFile(other);if err!=nil||string(b)!="existing"{t.Fatalf("destination changed: %q %v",b,err)}
+}
