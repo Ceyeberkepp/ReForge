@@ -60,8 +60,7 @@ func (a *App) startContentTransfer(w http.ResponseWriter,r *http.Request) {
   lock:=transferMutex(e.Name())
   // Never wait for or remove an active transfer during quota accounting.
   if lock.TryLock(){
-   info,err:=os.Stat(filepath.Join(dir,"data"))
-   expired:=err==nil&&time.Since(info.ModTime())>7*24*time.Hour
+   expired:=transferExpired(dir,time.Now())
    removed:=expired&&os.RemoveAll(dir)==nil
    lock.Unlock()
    if removed{continue}
@@ -213,4 +212,13 @@ func (a *App) cancelContentTransfer(w http.ResponseWriter,r *http.Request){
  lock:=transferMutex(chi.URLParam(r,"id"));lock.Lock();defer lock.Unlock()
  _,dir,ok:=a.openContentTransfer(w,r);if !ok{return}
  if err:=os.RemoveAll(dir);err!=nil{uploadStorageError(w,err);return};w.WriteHeader(204)
+}
+
+// Incomplete session creation can leave a directory without a data file.
+// Only expire it after the normal retention period; other stat failures
+// are not evidence that a session is abandoned.
+func transferExpired(dir string, now time.Time) bool {
+ info,err:=os.Stat(filepath.Join(dir,"data"))
+ if os.IsNotExist(err){info,err=os.Stat(dir)}
+ return err==nil && now.Sub(info.ModTime())>7*24*time.Hour
 }
