@@ -227,6 +227,8 @@ func transferExpired(dir string, now time.Time) bool {
 
 // A retry may reuse only the exact staged inode, never an unrelated file.
 func linkTransferImage(source, destination string) error {
+ info,err:=os.Lstat(source);if err!=nil{return err}
+ if !info.Mode().IsRegular(){return fmt.Errorf("staged image is not a regular file")}
  if err:=os.Link(source,destination);err!=nil {
   if !os.IsExist(err){return err}
   src,srcErr:=os.Lstat(source);if srcErr!=nil{return srcErr}
