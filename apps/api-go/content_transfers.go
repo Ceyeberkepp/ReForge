@@ -183,6 +183,7 @@ func (a *App) finishContentTransfer(w http.ResponseWriter,r *http.Request){
  if err:=recoverPendingChunk(dir,t.Size);err!=nil{uploadStorageError(w,err);return}
  f,err:=os.Open(filepath.Join(dir,"data"));if err!=nil{uploadStorageError(w,err);return};defer f.Close()
  info,err:=f.Stat();if err!=nil{uploadStorageError(w,err);return}
+ if !info.Mode().IsRegular(){transferError(w,409,"staged image is not a regular file");return}
  if info.Size()!=t.Size{transferError(w,409,"transfer is not complete");return}
  row,id,ok:=prepareUploadCatalog(w,t.Kind,t.Metadata);if !ok{return}
  if err:=a.ensureContentRoot();err!=nil{uploadStorageError(w,err);return}
