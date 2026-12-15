@@ -30,9 +30,15 @@ func run()error{
   token:=os.Getenv("REFORGE_ENROLLMENT_TOKEN");if token==""{return fmt.Errorf("enrollment token required")}
   f,e:=os.OpenFile(path,os.O_WRONLY|os.O_CREATE|os.O_EXCL,0600);if e!=nil{return e};defer f.Close()
   var c config;c.Server=server
-  if e=post(server,"/api/agents/enroll","",map[string]string{"token":token},&c);e!=nil{f.Close();os.Remove(path);return e}
+  complete:=false
+  defer func(){if !complete{f.Close();os.Remove(path)}}()
+  if e=post(server,"/api/agents/enroll","",map[string]string{"token":token},&c);e!=nil{return e}
   if c.Credential==""||c.HostID==""{return fmt.Errorf("incomplete enrollment response")}
-  if e=json.NewEncoder(f).Encode(c);e!=nil{return e};return f.Sync()
+  c.Server=server
+  if e=json.NewEncoder(f).Encode(c);e!=nil{return e}
+  if e=f.Sync();e!=nil{return e}
+  if e=f.Close();e!=nil{return e}
+  complete=true;return nil
  }
  if mode!="run"{return fmt.Errorf("unknown mode")}
  f,e:=os.Open(path);if e!=nil{return e};info,e:=f.Stat();if e!=nil{f.Close();return e};if !info.Mode().IsRegular()||(runtime.GOOS!="windows"&&info.Mode().Perm()&0077!=0){f.Close();return fmt.Errorf("agent configuration must be private")}
