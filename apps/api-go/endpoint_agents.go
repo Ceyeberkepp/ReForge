@@ -62,6 +62,7 @@ func (a *App) issueEndpointEnrollment(w http.ResponseWriter,r *http.Request){
  })
  if err!=nil{writeJSON(w,409,map[string]string{"detail":"enrollment unavailable; revoke any existing agent first"});return}
  a.audit(r,"issue","agent-enrollment",id,true,"")
+ w.Header().Set("Cache-Control","no-store")
  writeJSON(w,201,map[string]any{"token":token,"host_id":id,"expires_at":expires})
 }
 func (a *App) enrollEndpoint(w http.ResponseWriter,r *http.Request){
@@ -80,6 +81,7 @@ func (a *App) enrollEndpoint(w http.ResponseWriter,r *http.Request){
   return tx.Create(&EndpointAgent{HostID:host.ID,Digest:agentDigest(credential)}).Error
  })
  if err!=nil{writeJSON(w,409,map[string]string{"detail":"enrollment could not be completed"});return}
+ w.Header().Set("Cache-Control","no-store")
  writeJSON(w,201,map[string]string{"host_id":pending.HostID,"credential":credential})
 }
 func validEndpointInventory(v endpointInventory)bool{
