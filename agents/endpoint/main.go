@@ -3,6 +3,7 @@ package main
 import (
  "bytes"
  "encoding/json"
+ "errors"
  "fmt"
  "io"
  "net/http"
@@ -17,9 +18,11 @@ var client=&http.Client{Timeout:20*time.Second,CheckRedirect:func(*http.Request,
 func serverURL(raw string)(string,error){
  u,e:=url.Parse(raw);if e!=nil||u.Scheme!="https"||u.Hostname()==""||u.User!=nil||u.RawQuery!=""||u.Fragment!=""||(u.Path!=""&&u.Path!="/"){return "",fmt.Errorf("HTTPS server origin required")};return strings.TrimRight(u.String(),"/"),nil
 }
+type responseError struct{status int}
+func (e *responseError) Error() string{return fmt.Sprintf("server returned HTTP %d",e.status)}
 func post(server,path,credential string,payload,out any)error{
  b,e:=json.Marshal(payload);if e!=nil{return e};r,e:=http.NewRequest("POST",server+path,bytes.NewReader(b));if e!=nil{return e};r.Header.Set("Content-Type","application/json");if credential!=""{r.Header.Set("Authorization","Bearer "+credential)}
- res,e:=client.Do(r);if e!=nil{return e};defer res.Body.Close();if res.StatusCode<200||res.StatusCode>=300{return fmt.Errorf("server returned HTTP %d",res.StatusCode)}
+ res,e:=client.Do(r);if e!=nil{return e};defer res.Body.Close();if res.StatusCode<200||res.StatusCode>=300{return &responseError{status:res.StatusCode}}
  return json.NewDecoder(io.LimitReader(res.Body,65536)).Decode(out)
 }
 func run()error{
@@ -46,6 +49,10 @@ func run()error{
  server,e:=serverURL(c.Server);if e!=nil{return e};if c.Credential==""{return fmt.Errorf("missing agent credential")}
  for{hostname,e:=os.Hostname();if e!=nil{return e};var out map[string]any
  e=post(server,"/api/agents/check-in",c.Credential,map[string]any{"os":runtime.GOOS,"architecture":runtime.GOARCH,"hostname":hostname,"cpu_count":runtime.NumCPU(),"version":"0.1.0"},&out)
- if e!=nil{fmt.Fprintln(os.Stderr,"check-in failed:",e)}else{fmt.Println("inventory check-in accepted")};time.Sleep(time.Minute)}
+ if e!=nil{
+  var status *responseError
+  if errors.As(e,&status)&&(status.status==http.StatusUnauthorized||status.status==http.StatusForbidden){return fmt.Errorf("agent credential rejected; administrator must verify enrollment: %w",e)}
+  fmt.Fprintln(os.Stderr,"check-in failed:",e)
+ }else{fmt.Println("inventory check-in accepted")};time.Sleep(time.Minute)}
 }
 func main(){if e:=run();e!=nil{fmt.Fprintln(os.Stderr,e);os.Exit(1)}}
