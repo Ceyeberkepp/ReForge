@@ -48,7 +48,8 @@ func transferError(w http.ResponseWriter, status int, detail string) {
 func (a *App) transferRoot() string { return filepath.Join(a.cfg.ContentRoot,".transfers") }
 func (a *App) startContentTransfer(w http.ResponseWriter,r *http.Request) {
  var t contentTransfer
- if json.NewDecoder(http.MaxBytesReader(w,r.Body,128<<10)).Decode(&t)!=nil || len(t.Metadata)==0 || len(t.Metadata)>65536 || !json.Valid(t.Metadata) || t.Size<=0 || t.Size>maxUploadBytes || len(t.Name)>160 || !allowedUploadExt(t.Kind,sanitizeUploadName(t.Name)) || uploadPermission(t.Kind)=="" {
+ decoder:=json.NewDecoder(http.MaxBytesReader(w,r.Body,128<<10))
+ if decoder.Decode(&t)!=nil || decoder.Decode(new(any))!=io.EOF || len(t.Metadata)==0 || len(t.Metadata)>65536 || !json.Valid(t.Metadata) || t.Size<=0 || t.Size>maxUploadBytes || len(t.Name)>160 || !allowedUploadExt(t.Kind,sanitizeUploadName(t.Name)) || uploadPermission(t.Kind)=="" {
   transferError(w,400,"invalid content transfer metadata, file type or size");return
  }
  if !a.requireAdminPermission(w,r,uploadPermission(t.Kind)){return}
