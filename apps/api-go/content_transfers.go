@@ -23,6 +23,11 @@ const transferChunkBytes int64 = 16 << 20
 var transferCreationLock sync.Mutex
 var transferStripes [256]sync.Mutex
 
+func canonicalTransferID(id string) bool {
+ parsed,err:=uuid.Parse(id)
+ return err==nil&&parsed.String()==id
+}
+
 func transferMutex(id string) *sync.Mutex {
  h:=fnv.New32a()
  _,_=h.Write([]byte(id))
@@ -133,6 +138,7 @@ func beginPendingChunk(dir string,offset int64) error {
  return syncTransferDir(dir)
 }
 func (a *App) contentTransferStatus(w http.ResponseWriter,r *http.Request){
+ if !canonicalTransferID(chi.URLParam(r,"id")){transferError(w,404,"transfer not found");return}
  lock:=transferMutex(chi.URLParam(r,"id"));lock.Lock();defer lock.Unlock()
  t,dir,ok:=a.openContentTransfer(w,r);if !ok{return}
  if err:=recoverPendingChunk(dir,t.Size);err!=nil{uploadStorageError(w,err);return}
@@ -141,6 +147,7 @@ func (a *App) contentTransferStatus(w http.ResponseWriter,r *http.Request){
  writeJSON(w,200,map[string]any{"offset":info.Size(),"size":t.Size})
 }
 func (a *App) appendContentTransfer(w http.ResponseWriter,r *http.Request){
+ if !canonicalTransferID(chi.URLParam(r,"id")){transferError(w,404,"transfer not found");return}
  lock:=transferMutex(chi.URLParam(r,"id"));lock.Lock();defer lock.Unlock()
  t,dir,ok:=a.openContentTransfer(w,r);if !ok{return}
  if err:=recoverPendingChunk(dir,t.Size);err!=nil{uploadStorageError(w,err);return}
@@ -178,6 +185,7 @@ func (c transferContextReader) Read(p []byte)(int,error){
 type transferResponse struct{http.ResponseWriter;status int}
 func (w *transferResponse) WriteHeader(s int){w.status=s;w.ResponseWriter.WriteHeader(s)}
 func (a *App) finishContentTransfer(w http.ResponseWriter,r *http.Request){
+ if !canonicalTransferID(chi.URLParam(r,"id")){transferError(w,404,"transfer not found");return}
  lock:=transferMutex(chi.URLParam(r,"id"));lock.Lock();defer lock.Unlock()
  t,dir,ok:=a.openContentTransfer(w,r);if !ok{return}
  if err:=recoverPendingChunk(dir,t.Size);err!=nil{uploadStorageError(w,err);return}
@@ -209,6 +217,7 @@ func (a *App) finishContentTransfer(w http.ResponseWriter,r *http.Request){
  if response.status==201{if err:=os.RemoveAll(dir);err!=nil{a.log.Error("completed transfer cleanup failed","error",fmt.Sprint(err))}}
 }
 func (a *App) cancelContentTransfer(w http.ResponseWriter,r *http.Request){
+ if !canonicalTransferID(chi.URLParam(r,"id")){transferError(w,404,"transfer not found");return}
  lock:=transferMutex(chi.URLParam(r,"id"));lock.Lock();defer lock.Unlock()
  _,dir,ok:=a.openContentTransfer(w,r);if !ok{return}
  if err:=os.RemoveAll(dir);err!=nil{uploadStorageError(w,err);return};w.WriteHeader(204)
