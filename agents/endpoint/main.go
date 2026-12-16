@@ -45,8 +45,13 @@ func run()error{
  }
  if mode!="run"{return fmt.Errorf("unknown mode")}
  f,e:=os.Open(path);if e!=nil{return e};info,e:=f.Stat();if e!=nil{f.Close();return e};if !info.Mode().IsRegular()||(runtime.GOOS!="windows"&&info.Mode().Perm()&0077!=0){f.Close();return fmt.Errorf("agent configuration must be private")}
- var c config;e=json.NewDecoder(io.LimitReader(f,8192)).Decode(&c);f.Close();if e!=nil{return e}
- server,e:=serverURL(c.Server);if e!=nil{return e};if c.Credential==""{return fmt.Errorf("missing agent credential")}
+ if info.Size()>8192{f.Close();return fmt.Errorf("agent configuration exceeds size limit")}
+ var c config
+ decoder:=json.NewDecoder(io.LimitReader(f,8192));decoder.DisallowUnknownFields()
+ e=decoder.Decode(&c)
+ if e==nil&&decoder.Decode(new(any))!=io.EOF{e=fmt.Errorf("unexpected trailing configuration data")}
+ f.Close();if e!=nil{return e}
+ server,e:=serverURL(c.Server);if e!=nil{return e};if c.Credential==""||c.HostID==""{return fmt.Errorf("incomplete agent configuration")}
  for{hostname,e:=os.Hostname();if e!=nil{return e};var out map[string]any
  e=post(server,"/api/agents/check-in",c.Credential,map[string]any{"os":runtime.GOOS,"architecture":runtime.GOARCH,"hostname":hostname,"cpu_count":runtime.NumCPU(),"version":"0.1.0"},&out)
  if e!=nil{
