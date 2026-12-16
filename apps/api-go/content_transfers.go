@@ -195,6 +195,14 @@ func (a *App) finishContentTransfer(w http.ResponseWriter,r *http.Request){
  if !info.Mode().IsRegular(){transferError(w,409,"staged image is not a regular file");return}
  if info.Size()!=t.Size{transferError(w,409,"transfer is not complete");return}
  row,id,ok:=prepareUploadCatalog(w,t.Kind,t.Metadata);if !ok{return}
+ // Use the session UUID as the catalog primary key so a retry cannot create a second record.
+ id=filepath.Base(dir)
+ switch v:=row.(type){
+ case *GoldImage: v.ID=id
+ case *ISOImage: v.ID=id
+ case *DriverPack: v.ID=id
+ case *SoftwarePackage: v.ID=id
+ }
  if err:=a.ensureContentRoot();err!=nil{uploadStorageError(w,err);return}
  hash:=sha256.New()
  n,err:=io.Copy(hash,transferContextReader{r:r,reader:f})
