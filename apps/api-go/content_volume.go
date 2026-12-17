@@ -15,6 +15,9 @@ func initializeContentVolume(root string) error {
 		info,err:=os.Lstat(path)
 		if err!=nil{return err}
 		if !info.IsDir()||info.Mode()&os.ModeSymlink!=0{return fmt.Errorf("content directory is not a real directory: %s",path)}
+	}
+	for _,name:=range []string{"","gold","iso","driver","drivers","software"}{
+		path:=filepath.Join(root,name)
 		if err:=os.Chown(path,65532,65532);err!=nil{return err}
 		if err:=os.Chmod(path,0750);err!=nil{return err}
 	}
