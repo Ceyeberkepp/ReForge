@@ -8,7 +8,7 @@ import "strings"
 func validPXEActionType(action, sourceType, sourceID string) bool {
  // Do not normalize source IDs: the caller must supply the exact identifier.
  // Whitespace-only or padded IDs must not be treated as valid image references.
- if sourceID != strings.TrimSpace(sourceID) { return false }
+ if len(sourceID)>80 || sourceID != strings.TrimSpace(sourceID) { return false }
  switch action {
  case "install":
   if sourceID == "" { return false }
