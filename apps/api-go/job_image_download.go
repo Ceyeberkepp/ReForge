@@ -32,7 +32,7 @@ func openJobImage(contentRoot string, image GoldImage) (*os.File, os.FileInfo, e
  f,err:=root.Open(rel)
  if err!=nil{return nil,nil,err}
  actual,err:=f.Stat()
- if err!=nil||!actual.Mode().IsRegular()||!os.SameFile(info,actual) {
+ if err!=nil||!actual.Mode().IsRegular()||actual.Size()<=0||!os.SameFile(info,actual) {
   f.Close()
   return nil,nil,fmt.Errorf("image changed during open")
  }
