@@ -88,10 +88,36 @@ func (a *App) publishUploadCatalog(w http.ResponseWriter,r *http.Request,kind,id
 		// A database failure can be ambiguous; retain the complete file rather
 		// than risk deleting bytes referenced by a committed catalog row.
 		if err:=a.db.Create(row).Error;err!=nil{
+            // An earlier attempt may have committed despite losing its response.
+            // Accept only the same primary key and exact published file identity.
+            // Never overwrite existing records or reset their approvals on retry.
+            if a.uploadCatalogMatches(kind,id,path,sum) {
+                writeJSON(w,201,map[string]any{"path":path,"checksum":sum,"size":size,"id":id})
+                return
+            }
 			a.log.Error("content catalog insert failed","kind",kind,"id",id,"error",err)
 			writeJSON(w,409,map[string]string{"detail":"file received but catalog save failed; check for duplicate name or database error"})
 			return
 		}
 		a.audit(r,"upload",kind,id,true,fmt.Sprintf("%d bytes",size))
 		writeJSON(w,201,map[string]any{"path":path,"checksum":sum,"size":size,"id":id})
+}
+
+func (a *App) uploadCatalogMatches(kind,id,path,sum string) bool {
+    switch kind {
+    case "gold":
+        var v GoldImage
+        return a.db.First(&v,"id = ?",id).Error==nil && v.ImagePath==path && v.Checksum==sum
+    case "iso":
+        var v ISOImage
+        return a.db.First(&v,"id = ?",id).Error==nil && v.SourcePath==path && v.Checksum==sum
+    case "driver":
+        var v DriverPack
+        return a.db.First(&v,"id = ?",id).Error==nil && v.PackagePath==path && v.Checksum==sum
+    case "software":
+        var v SoftwarePackage
+        return a.db.First(&v,"id = ?",id).Error==nil && v.InstallerPath==path
+    default:
+        return false
+    }
 }
