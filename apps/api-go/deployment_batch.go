@@ -42,7 +42,7 @@ func (a *App) createDeploymentBatch(w http.ResponseWriter, r *http.Request) {
 	var input batchDeploymentInput
 	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 65536))
 	decoder.DisallowUnknownFields()
-	if decoder.Decode(&input) != nil || decoder.Decode(new(any)) != io.EOF || strings.TrimSpace(input.ImageID) == "" {
+	if decoder.Decode(&input) != nil || decoder.Decode(new(any)) != io.EOF || strings.TrimSpace(input.ImageID) == "" || len(input.ImageID) > 80 || input.ImageID != strings.TrimSpace(input.ImageID) {
 		writeJSON(w, 400, map[string]string{"detail":"invalid batch deployment request"})
 		return
 	}
