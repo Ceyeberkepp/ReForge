@@ -213,7 +213,7 @@ func (a *App) finishContentTransfer(w http.ResponseWriter,r *http.Request){
  // Link the verified staged inode instead of copying the entire image.
  // Keep staging until catalog publication succeeds, including ambiguous DB errors.
  // The transfer UUID is stable even when catalog preparation generates a new ID.
- path:=filepath.Join(a.cfg.ContentRoot,t.Kind,"transfer-"+filepath.Base(dir)+"-"+sanitizeUploadName(t.Name))
+ path:=filepath.Join(a.cfg.ContentRoot,t.Kind,id+"-transfer-"+sanitizeUploadName(t.Name))
  if err:=linkTransferImage(filepath.Join(dir,"data"),path);err!=nil{uploadStorageError(w,err);return}
  // Persist the new directory entry before publishing a catalog reference.
  // A successful link alone does not guarantee survival of a power loss.
