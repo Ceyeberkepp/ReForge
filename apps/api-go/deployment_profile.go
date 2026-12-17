@@ -13,7 +13,7 @@ func deploymentSoftwareIDs(dep *Department, selected []string) ([]string, error)
  seen := map[string]bool{}
  allowed := map[string]bool{}
  add := func(id string) error {
-  if id == "" || strings.TrimSpace(id) != id { return fmt.Errorf("invalid software package ID") }
+  if id == "" || len(id)>80 || strings.TrimSpace(id) != id { return fmt.Errorf("invalid software package ID") }
   if !seen[id] { ids = append(ids, id); seen[id] = true }
   return nil
  }
@@ -52,7 +52,7 @@ func (a *App) resolveJobProfile(departmentID *string, selected []string) (*Depar
  var dep *Department
  if departmentID != nil {
   var row Department
-  if *departmentID == "" || a.db.First(&row, "id = ?", *departmentID).Error != nil {
+  if *departmentID == "" || len(*departmentID)>80 || strings.TrimSpace(*departmentID)!=*departmentID || a.db.First(&row, "id = ?", *departmentID).Error != nil {
    return nil, nil, fmt.Errorf("deployment references an unavailable department profile")
   }
   dep = &row
