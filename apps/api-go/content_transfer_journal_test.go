@@ -65,3 +65,29 @@ func TestTransferExpiryIncompleteSession(t *testing.T) {
  if err:=os.Chtimes(data,old,old);err!=nil{t.Fatal(err)}
  if !transferExpired(dir,now){t.Fatal("old data not expired")}
 }
+
+func TestLinkTransferImageRetry(t *testing.T) {
+ dir:=t.TempDir()
+ src:=filepath.Join(dir,"data")
+ dst:=filepath.Join(dir,"published")
+ if err:=os.WriteFile(src,[]byte("image"),0600);err!=nil{t.Fatal(err)}
+ for i:=0;i<2;i++ {if err:=linkTransferImage(src,dst);err!=nil{t.Fatal(err)}}
+ other:=filepath.Join(dir,"other")
+ if err:=os.WriteFile(other,[]byte("existing"),0600);err!=nil{t.Fatal(err)}
+ if err:=linkTransferImage(src,other);err==nil{t.Fatal("unrelated destination accepted")}
+ b,err:=os.ReadFile(other);if err!=nil||string(b)!="existing"{t.Fatalf("destination changed: %q %v",b,err)}
+}
+
+func TestLinkTransferRejectsNonRegularSource(t *testing.T) {
+ dir:=t.TempDir()
+ target:=filepath.Join(dir,"original")
+ if err:=os.WriteFile(target,[]byte("keep"),0600);err!=nil{t.Fatal(err)}
+ link:=filepath.Join(dir,"symlink")
+ if err:=os.Symlink(target,link);err!=nil{t.Fatal(err)}
+ for _,src:=range []string{link,dir}{
+  dst:=filepath.Join(dir,"published")
+  if err:=linkTransferImage(src,dst);err==nil{t.Fatal("nonregular source accepted")}
+  if _,err:=os.Lstat(dst);!os.IsNotExist(err){t.Fatalf("unexpected published file: %v",err)}
+ }
+ b,err:=os.ReadFile(target);if err!=nil||string(b)!="keep"{t.Fatalf("original changed: %q %v",b,err)}
+}

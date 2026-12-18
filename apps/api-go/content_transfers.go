@@ -192,8 +192,17 @@ func (a *App) finishContentTransfer(w http.ResponseWriter,r *http.Request){
  if err:=recoverPendingChunk(dir,t.Size);err!=nil{uploadStorageError(w,err);return}
  f,err:=os.Open(filepath.Join(dir,"data"));if err!=nil{uploadStorageError(w,err);return};defer f.Close()
  info,err:=f.Stat();if err!=nil{uploadStorageError(w,err);return}
+ if !info.Mode().IsRegular(){transferError(w,409,"staged image is not a regular file");return}
  if info.Size()!=t.Size{transferError(w,409,"transfer is not complete");return}
  row,id,ok:=prepareUploadCatalog(w,t.Kind,t.Metadata);if !ok{return}
+ // Use the session UUID as the catalog primary key so a retry cannot create a second record.
+ id=filepath.Base(dir)
+ switch v:=row.(type){
+ case *GoldImage: v.ID=id
+ case *ISOImage: v.ID=id
+ case *DriverPack: v.ID=id
+ case *SoftwarePackage: v.ID=id
+ }
  if err:=a.ensureContentRoot();err!=nil{uploadStorageError(w,err);return}
  hash:=sha256.New()
  n,err:=io.Copy(hash,transferContextReader{r:r,reader:f})
@@ -203,16 +212,18 @@ func (a *App) finishContentTransfer(w http.ResponseWriter,r *http.Request){
  if r.Context().Err()!=nil{return}
  // Link the verified staged inode instead of copying the entire image.
  // Keep staging until catalog publication succeeds, including ambiguous DB errors.
- path:=filepath.Join(a.cfg.ContentRoot,t.Kind,id+"-"+uuid.NewString()+"-"+sanitizeUploadName(t.Name))
- if err:=os.Link(filepath.Join(dir,"data"),path);err!=nil{uploadStorageError(w,err);return}
+ // The transfer UUID is stable even when catalog preparation generates a new ID.
+ path:=filepath.Join(a.cfg.ContentRoot,t.Kind,id+"-transfer-"+sanitizeUploadName(t.Name))
+ if err:=linkTransferImage(filepath.Join(dir,"data"),path);err!=nil{uploadStorageError(w,err);return}
  // Persist the new directory entry before publishing a catalog reference.
  // A successful link alone does not guarantee survival of a power loss.
  parent,err:=os.Open(filepath.Dir(path))
- if err!=nil{_ = os.Remove(path);uploadStorageError(w,err);return}
+ if err!=nil{uploadStorageError(w,err);return}
  err=parent.Sync()
  closeErr:=parent.Close()
  if err==nil{err=closeErr}
- if err!=nil{_ = os.Remove(path);uploadStorageError(w,err);return}
+ // A previous attempt may already have published this inode. Never unlink it here.
+ if err!=nil{uploadStorageError(w,err);return}
  response:=&transferResponse{ResponseWriter:w}
  a.publishUploadCatalog(response,r,t.Kind,id,row,path,hex.EncodeToString(hash.Sum(nil)),n)
  if response.status==201{if err:=os.RemoveAll(dir);err!=nil{a.log.Error("completed transfer cleanup failed","error",fmt.Sprint(err))}}
@@ -231,4 +242,17 @@ func transferExpired(dir string, now time.Time) bool {
  info,err:=os.Stat(filepath.Join(dir,"data"))
  if os.IsNotExist(err){info,err=os.Stat(dir)}
  return err==nil && now.Sub(info.ModTime())>7*24*time.Hour
+}
+
+// A retry may reuse only the exact staged inode, never an unrelated file.
+func linkTransferImage(source, destination string) error {
+ info,err:=os.Lstat(source);if err!=nil{return err}
+ if !info.Mode().IsRegular(){return fmt.Errorf("staged image is not a regular file")}
+ if err:=os.Link(source,destination);err!=nil {
+  if !os.IsExist(err){return err}
+  src,srcErr:=os.Lstat(source);if srcErr!=nil{return srcErr}
+  dst,dstErr:=os.Lstat(destination);if dstErr!=nil{return dstErr}
+  if !src.Mode().IsRegular()||!dst.Mode().IsRegular()||!os.SameFile(src,dst){return err}
+ }
+ return nil
 }
