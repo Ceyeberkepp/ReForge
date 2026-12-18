@@ -66,15 +66,19 @@ func recoveryDigest(userID,code string)string{
  sum:=sha256.Sum256([]byte(userID+":"+strings.ToUpper(strings.TrimSpace(code))));return hex.EncodeToString(sum[:])
 }
 func (a *App) consumeMFA(u *User,code string,now time.Time)bool{
- if !u.MFAEnabled{return false}
+ if !u.MFAEnabled||u.Disabled{return false}
  if len(code)==6{
   seed,err:=a.openMFA(u.ID,u.MFASecret);if err!=nil{return false}
   step,ok:=matchTOTPStep(seed,code,now,u.MFALastStep);if !ok{return false}
-  result:=a.db.Model(&User{}).Where("id = ? AND disabled = ? AND mfa_enabled = ? AND mfa_secret = ? AND mfa_last_step < ?",u.ID,false,true,u.MFASecret,step).Update("mfa_last_step",step)
+  result:=a.db.Model(&User{}).Where("id = ? AND disabled = ? AND mfa_enabled = ? AND mfa_secret = ? AND password_hash = ? AND mfa_last_step < ?",u.ID,false,true,u.MFASecret,u.PasswordHash,step).Update("mfa_last_step",step)
   return result.Error==nil&&result.RowsAffected==1
  }
  if len(code)!=26{return false}
- result:=a.db.Where("user_id = ? AND digest = ?",u.ID,recoveryDigest(u.ID,code)).Delete(&MFARecovery{})
+ // Bind recovery consumption to the current active account and MFA generation.
+ // A request holding a stale User snapshot cannot consume a code after disable,
+ // password rotation, or a new enrollment.
+ active:=a.db.Model(&User{}).Select("id").Where("id = ? AND disabled = ? AND mfa_enabled = ? AND mfa_secret = ? AND password_hash = ?",u.ID,false,true,u.MFASecret,u.PasswordHash)
+ result:=a.db.Where("user_id = ? AND digest = ? AND user_id IN (?)",u.ID,recoveryDigest(u.ID,code),active).Delete(&MFARecovery{})
  return result.Error==nil&&result.RowsAffected==1
 }
 func (a *App) mfaStatus(w http.ResponseWriter,r *http.Request){
@@ -86,6 +90,8 @@ func (a *App) mfaInput(w http.ResponseWriter,r *http.Request)(*User,string,bool)
  var input struct{Password string `json:"password"`;Code string `json:"code"`}
  d:=json.NewDecoder(http.MaxBytesReader(w,r.Body,8192));d.DisallowUnknownFields()
  u:=a.currentUser(r)
+ w.Header().Set("Cache-Control","no-store")
+ if u==nil||u.Disabled{writeJSON(w,401,map[string]string{"detail":"active account required"});return nil,"",false}
  if d.Decode(&input)!=nil||d.Decode(new(any))!=io.EOF||len(input.Password)>1024||len(input.Code)>64{writeJSON(w,400,map[string]string{"detail":"invalid MFA request"});return nil,"",false}
  if failedLogins.blocked(u.Username,time.Now().UTC()){writeJSON(w,429,map[string]string{"detail":"too many attempts"});return nil,"",false}
  if !verifyPassword(u.PasswordHash,input.Password){failedLogins.fail(u.Username,time.Now().UTC());writeJSON(w,401,map[string]string{"detail":"current password rejected"});return nil,"",false}
@@ -115,7 +121,7 @@ func (a *App) mfaConfirm(w http.ResponseWriter,r *http.Request){
  err=a.db.Transaction(func(tx *gorm.DB)error{
   deleted:=tx.Where("user_id = ? AND secret = ? AND expires_at > ?",u.ID,pending.Secret,time.Now().UTC()).Delete(&MFAEnrollment{})
   if deleted.Error!=nil||deleted.RowsAffected!=1{return fmt.Errorf("enrollment changed")}
-  updated:=tx.Model(&User{}).Where("id = ? AND mfa_enabled = ? AND disabled = ?",u.ID,false,false).Updates(map[string]any{"mfa_enabled":true,"mfa_secret":pending.Secret,"mfa_last_step":step})
+  updated:=tx.Model(&User{}).Where("id = ? AND mfa_enabled = ? AND disabled = ? AND password_hash = ?",u.ID,false,false,u.PasswordHash).Updates(map[string]any{"mfa_enabled":true,"mfa_secret":pending.Secret,"mfa_last_step":step})
   if updated.Error!=nil||updated.RowsAffected!=1{return fmt.Errorf("account changed")}
   if err:=tx.Where("user_id = ?",u.ID).Delete(&MFARecovery{}).Error;err!=nil{return err}
   if err:=tx.Create(&records).Error;err!=nil{return err}
@@ -130,7 +136,7 @@ func (a *App) mfaDisable(w http.ResponseWriter,r *http.Request){
  u,code,ok:=a.mfaInput(w,r);if !ok{return}
  if !u.MFAEnabled||!a.consumeMFA(u,code,time.Now().UTC()){failedLogins.fail(u.Username,time.Now().UTC());writeJSON(w,401,map[string]string{"detail":"valid second factor required"});return}
  err:=a.db.Transaction(func(tx *gorm.DB)error{
-  result:=tx.Model(&User{}).Where("id = ? AND mfa_enabled = ? AND mfa_secret = ?",u.ID,true,u.MFASecret).Updates(map[string]any{"mfa_enabled":false,"mfa_secret":"","mfa_last_step":0})
+  result:=tx.Model(&User{}).Where("id = ? AND mfa_enabled = ? AND mfa_secret = ? AND disabled = ? AND password_hash = ?",u.ID,true,u.MFASecret,false,u.PasswordHash).Updates(map[string]any{"mfa_enabled":false,"mfa_secret":"","mfa_last_step":0})
   if result.Error!=nil||result.RowsAffected!=1{return fmt.Errorf("account changed")}
   if err:=tx.Where("user_id = ?",u.ID).Delete(&MFARecovery{}).Error;err!=nil{return err}
   if err:=tx.Where("user_id = ?",u.ID).Delete(&MFAEnrollment{}).Error;err!=nil{return err}
