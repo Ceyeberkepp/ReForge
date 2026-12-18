@@ -370,7 +370,7 @@ func migrate(db *gorm.DB) error {
 	return db.AutoMigrate(
 		&GoldImage{}, &SoftwarePackage{}, &DriverPack{}, &Department{}, &Host{},
 		&DirectoryConfig{}, &DeploymentJob{}, &PXEConfig{},
-		&AuditEvent{}, &User{}, &UserGroup{}, &ISOImage{}, &CloneImage{}, &BrandingAsset{}, &PXETask{}, &PXEAccessToken{}, &Session{}, &ComplianceReview{}, &MFAEnrollment{}, &MFARecovery{},
+		&AuditEvent{}, &User{}, &UserGroup{}, &ISOImage{}, &CloneImage{}, &BrandingAsset{}, &PXETask{}, &PXEAccessToken{}, &Session{}, &ComplianceReview{}, &MFAEnrollment{}, &MFARecovery{}, &EndpointEnrollment{}, &EndpointAgent{},
 	)
 }
 

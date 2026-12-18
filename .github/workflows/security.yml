@@ -73,3 +73,21 @@ jobs:
           scanners: vuln,secret,misconfig
           severity: HIGH,CRITICAL
           exit-code: "1"
+
+  go-endpoint:
+    strategy:
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: apps/api-go/go.mod
+          cache-dependency-path: agents/endpoint/go.mod
+      - name: Endpoint agent build and tests
+        working-directory: agents/endpoint
+        run: |
+          go vet ./...
+          go test ./...
+          go build ./...
