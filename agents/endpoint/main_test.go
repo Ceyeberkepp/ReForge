@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestServerURL(t *testing.T) {
@@ -86,6 +87,36 @@ func TestPostDoesNotFollowRedirects(t *testing.T) {
 			var status *responseError
 			if !errors.As(err, &status) || status.status != code {
 				t.Fatalf("expected redirect rejection, got %v", err)
+			}
+		})
+	}
+}
+
+func TestCheckInAcknowledgement(t *testing.T) {
+	for _, tc := range []struct {
+		body string
+		want time.Duration
+		wantError bool
+	}{
+		{`{"ok":true,"check_in_seconds":90}`, 90*time.Second, false},
+		{`{"ok":true,"check_in_seconds":1}`, time.Minute, false},
+		{`{"ok":true,"check_in_seconds":99999}`, time.Minute, false},
+		{`{"ok":true}`, time.Minute, false},
+		{`{"ok":false}`, 0, true},
+		{`{}`, 0, true},
+		{`null`, 0, true},
+	} {
+		t.Run(tc.body, func(t *testing.T) {
+			server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				fmt.Fprint(w, tc.body)
+			}))
+			defer server.Close()
+			old := client
+			client = server.Client()
+			defer func() { client = old }()
+			got, err := checkIn(server.URL, "test-token", nil)
+			if got != tc.want || (err != nil) != tc.wantError {
+				t.Fatalf("checkIn = %v, %v; want %v, error %v", got, err, tc.want, tc.wantError)
 			}
 		})
 	}
