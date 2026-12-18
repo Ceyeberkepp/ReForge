@@ -48,6 +48,7 @@ func (a *App) login(w http.ResponseWriter, r *http.Request) {
 	}
 	failedLogins.clear(input.Username)
 	s := Session{
+		MFARevision: u.MFARevision,
 		Token:     randomToken(48),
 		UserID:    u.ID,
 		ExpiresAt: time.Now().UTC().Add(12 * time.Hour),
