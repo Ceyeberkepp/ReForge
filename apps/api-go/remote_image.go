@@ -5,6 +5,7 @@ import (
  "crypto/subtle"
  "encoding/hex"
  "net/http"
+ "net"
  "os"
  "strings"
  "time"
@@ -14,10 +15,21 @@ import (
 
 func remoteImageEnabled() bool { return os.Getenv("REFORGE_REMOTE_IMAGE_ENABLED")=="true" }
 
-// The API is private to the Compose network. The published web proxy must
-// overwrite X-Forwarded-Proto with its actual TLS scheme, never client input.
+// Trust forwarded transport information only from explicitly configured peers.
+// The trusted proxy must overwrite X-Forwarded-Proto with its actual TLS scheme.
 func remoteImageHTTPS(r *http.Request) bool {
- return r.TLS!=nil || r.Header.Get("X-Forwarded-Proto")=="https"
+ if r.TLS!=nil{return true}
+ values:=r.Header.Values("X-Forwarded-Proto")
+ if len(values)!=1||values[0]!="https"{return false}
+ host,_,err:=net.SplitHostPort(r.RemoteAddr)
+ if err!=nil{return false}
+ peer:=net.ParseIP(host)
+ if peer==nil{return false}
+ for _,raw:=range strings.Split(os.Getenv("REFORGE_REMOTE_IMAGE_TRUSTED_PROXY_IPS"),","){
+  allowed:=net.ParseIP(strings.TrimSpace(raw))
+  if allowed!=nil&&peer.Equal(allowed){return true}
+ }
+ return false
 }
 func remoteImageDigest(token string) string {
  sum:=sha256.Sum256([]byte(token))
@@ -48,6 +60,7 @@ func (a *App) issueRemoteImageGrant(w http.ResponseWriter,r *http.Request) {
  result:=a.db.Model(&DeploymentJob{}).Where("id = ? AND status = ? AND image_approval = ?",job.ID,job.Status,job.ImageApproval).Updates(map[string]any{"remote_image_hash":remoteImageDigest(token),"remote_image_expires":expires})
  if result.Error!=nil||result.RowsAffected!=1{writeJSON(w,409,map[string]string{"detail":"deployment changed or grant could not be saved"});return}
  a.audit(r,"grant","remote-image",job.ID,true,"two-hour read-only image access")
+ w.Header().Set("Cache-Control","no-store")
  writeJSON(w,201,map[string]any{"token":token,"expires_at":expires,"path":"/api/remote/deployments/"+job.ID+"/image","host_id":job.HostID,"sha256":image.Checksum})
 }
 func (a *App) revokeRemoteImageGrant(w http.ResponseWriter,r *http.Request) {
@@ -58,6 +71,7 @@ func (a *App) revokeRemoteImageGrant(w http.ResponseWriter,r *http.Request) {
  w.WriteHeader(204)
 }
 func (a *App) remoteImageDownload(w http.ResponseWriter,r *http.Request) {
+ w.Header().Set("Cache-Control","private, no-store")
  if !remoteImageEnabled()||!remoteImageHTTPS(r){http.NotFound(w,r);return}
  auth:=r.Header.Get("Authorization")
  if !strings.HasPrefix(auth,"Bearer ")||len(auth)!=50{writeJSON(w,401,map[string]string{"detail":"job-specific image credential required"});return}
