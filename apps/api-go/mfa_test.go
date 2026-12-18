@@ -15,3 +15,20 @@ func TestMFAEncryptionBinding(t *testing.T){
  decoded,err:=a.openMFA("user-a",encrypted);if err!=nil||decoded!="seed"{t.Fatal("roundtrip failed")}
  if _,err:=a.openMFA("user-b",encrypted);err==nil{t.Fatal("cross-account seed accepted")}
 }
+
+func TestMFARejectsInactiveAccountBeforeCredentialLookup(t *testing.T){
+ a:=&App{}
+ for _,u:=range []*User{
+  {ID:"disabled",MFAEnabled:true,Disabled:true},
+  {ID:"not-enrolled",MFAEnabled:false},
+ }{
+  for _,code:=range []string{"123456",strings.Repeat("A",26)}{
+   if a.consumeMFA(u,code,time.Now().UTC()){t.Fatal("inactive account accepted")}
+  }
+ }
+}
+func TestMFARecoveryDigestScope(t *testing.T){
+ code:=strings.Repeat("A",26)
+ if recoveryDigest("user-a",code)==recoveryDigest("user-b",code){t.Fatal("recovery code is not account-bound")}
+ if recoveryDigest("user-a",code)!=recoveryDigest("user-a",strings.ToLower(code)){t.Fatal("case normalization mismatch")}
+}
