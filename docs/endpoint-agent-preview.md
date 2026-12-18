@@ -19,7 +19,7 @@ reforge-agent enroll CONFIG_PATH
 reforge-agent run CONFIG_PATH
 ```
 
-Use a new configuration path in a private administrator-controlled directory. The token is consumed by enrollment; remove it from the process environment afterward. The resulting credential is host-scoped and revocable. On Linux, the file is created with mode 0600. Windows requires administrator-managed restrictive directory and file ACLs; automatic Windows ACL enforcement and native service installation remain outstanding and are required for production support.
+Use a new configuration path in a private administrator-controlled directory. The token is consumed by enrollment; remove it from the process environment afterward. The resulting credential is host-scoped and revocable. On Linux, the file is created with mode 0600. On Windows, the entire configuration is encrypted with the native current-user Data Protection API (DPAPI). Run enrollment and the agent under the same Windows account; the configuration cannot be transferred to an unrelated user. Existing plaintext Windows preview configurations are rejected; revoke the old credential and enroll again using a new path. Windows still requires administrator-managed restrictive directory and file ACLs to prevent unauthorized replacement or deletion; automatic ACL enforcement and native service installation remain outstanding.
 
 Check-in reports hostname, OS, architecture, CPU count and agent version. Successful inventory submission requires an explicit server acknowledgement. The default interval is 60 seconds; the client accepts server-supplied intervals from 30 to 300 seconds. Authentication failures stop the agent and require administrator review rather than retrying a revoked credential forever.
 
