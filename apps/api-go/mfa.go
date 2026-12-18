@@ -32,6 +32,11 @@ type MFARecovery struct {
  Digest string `gorm:"primaryKey;size:64"`
  UserID string `gorm:"index"`
 }
+// A new revision invalidates sessions issued against a pre-transition account
+// snapshot even if they were inserted concurrently after the revocation query.
+func validMFASession(accountRevision,sessionRevision string,enabled bool)bool{
+ return accountRevision==sessionRevision&&(!enabled||accountRevision!="")
+}
 var mfaEncoding=base32.StdEncoding.WithPadding(base32.NoPadding)
 func mfaRandom(n int)([]byte,error){b:=make([]byte,n);_,err:=rand.Read(b);return b,err}
 func (a *App) mfaCipher()(cipher.AEAD,error){
@@ -121,7 +126,7 @@ func (a *App) mfaConfirm(w http.ResponseWriter,r *http.Request){
  err=a.db.Transaction(func(tx *gorm.DB)error{
   deleted:=tx.Where("user_id = ? AND secret = ? AND expires_at > ?",u.ID,pending.Secret,time.Now().UTC()).Delete(&MFAEnrollment{})
   if deleted.Error!=nil||deleted.RowsAffected!=1{return fmt.Errorf("enrollment changed")}
-  updated:=tx.Model(&User{}).Where("id = ? AND mfa_enabled = ? AND disabled = ? AND password_hash = ?",u.ID,false,false,u.PasswordHash).Updates(map[string]any{"mfa_enabled":true,"mfa_secret":pending.Secret,"mfa_last_step":step})
+  updated:=tx.Model(&User{}).Where("id = ? AND mfa_enabled = ? AND disabled = ? AND password_hash = ?",u.ID,false,false,u.PasswordHash).Updates(map[string]any{"mfa_enabled":true,"mfa_secret":pending.Secret,"mfa_last_step":step,"mfa_revision":randomToken(32)})
   if updated.Error!=nil||updated.RowsAffected!=1{return fmt.Errorf("account changed")}
   if err:=tx.Where("user_id = ?",u.ID).Delete(&MFARecovery{}).Error;err!=nil{return err}
   if err:=tx.Create(&records).Error;err!=nil{return err}
@@ -136,7 +141,7 @@ func (a *App) mfaDisable(w http.ResponseWriter,r *http.Request){
  u,code,ok:=a.mfaInput(w,r);if !ok{return}
  if !u.MFAEnabled||!a.consumeMFA(u,code,time.Now().UTC()){failedLogins.fail(u.Username,time.Now().UTC());writeJSON(w,401,map[string]string{"detail":"valid second factor required"});return}
  err:=a.db.Transaction(func(tx *gorm.DB)error{
-  result:=tx.Model(&User{}).Where("id = ? AND mfa_enabled = ? AND mfa_secret = ? AND disabled = ? AND password_hash = ?",u.ID,true,u.MFASecret,false,u.PasswordHash).Updates(map[string]any{"mfa_enabled":false,"mfa_secret":"","mfa_last_step":0})
+  result:=tx.Model(&User{}).Where("id = ? AND mfa_enabled = ? AND mfa_secret = ? AND disabled = ? AND password_hash = ?",u.ID,true,u.MFASecret,false,u.PasswordHash).Updates(map[string]any{"mfa_enabled":false,"mfa_secret":"","mfa_last_step":0,"mfa_revision":randomToken(32)})
   if result.Error!=nil||result.RowsAffected!=1{return fmt.Errorf("account changed")}
   if err:=tx.Where("user_id = ?",u.ID).Delete(&MFARecovery{}).Error;err!=nil{return err}
   if err:=tx.Where("user_id = ?",u.ID).Delete(&MFAEnrollment{}).Error;err!=nil{return err}
