@@ -45,6 +45,10 @@ func (a *App) workerImageDownload(w http.ResponseWriter,r *http.Request) {
  if job.Status!="waiting"&&job.Status!="running" {
   writeJSON(w,409,map[string]string{"detail":"job is not ready for image retrieval"});return
  }
+ a.serveApprovedJobImage(w,r,job)
+}
+
+func (a *App) serveApprovedJobImage(w http.ResponseWriter,r *http.Request,job DeploymentJob) {
  var image GoldImage
  if a.db.First(&image,"id = ?",job.ImageID).Error!=nil {http.NotFound(w,r);return}
  if err:=validateJobImageApproval(job,image);err!=nil {

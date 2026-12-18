@@ -588,7 +588,7 @@ func (a *App) deploymentAction(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	result := a.db.Model(&DeploymentJob{}).Where("id = ? AND status = ?", id, row.Status).
-		Updates(map[string]any{"status": status, "progress": progress, "current_step": step})
+		Updates(map[string]any{"status": status, "progress": progress, "current_step": step, "remote_image_hash": "", "remote_image_expires": nil})
 	if result.Error != nil {
 		writeJSON(w, 503, map[string]string{"detail": "deployment update failed"})
 		return
