@@ -381,7 +381,7 @@ func decodeJSON(r *http.Request,v any) error {
 
 func (a *App) newPXEAccessToken(u *User) string {
 	token:=randomToken(32)
-	_ = a.db.Create(&PXEAccessToken{Token:token,UserID:u.ID,ExpiresAt:time.Now().UTC().Add(10*time.Minute),CreatedAt:time.Now().UTC()}).Error
+	_ = a.db.Create(&PXEAccessToken{Token:token,UserID:u.ID,MFARevision:u.MFARevision,ExpiresAt:time.Now().UTC().Add(10*time.Minute),CreatedAt:time.Now().UTC()}).Error
 	return token
 }
 
@@ -391,6 +391,6 @@ func (a *App) pxeUserFromToken(r *http.Request) *User {
 	var t PXEAccessToken
 	if a.db.First(&t,"token = ? AND expires_at > ?",token,time.Now().UTC()).Error!=nil { return nil }
 	var u User
-	if a.db.First(&u,"id = ? AND disabled = ?",t.UserID,false).Error!=nil||u.MFAEnabled { return nil }
+	if a.db.First(&u,"id = ? AND disabled = ?",t.UserID,false).Error!=nil||u.MFAEnabled||!validMFASession(u.MFARevision,t.MFARevision,false) { return nil }
 	return &u
 }
