@@ -23,6 +23,11 @@ const transferChunkBytes int64 = 16 << 20
 var transferCreationLock sync.Mutex
 var transferStripes [256]sync.Mutex
 
+func canonicalTransferID(id string) bool {
+ parsed,err:=uuid.Parse(id)
+ return err==nil&&parsed.String()==id
+}
+
 func transferMutex(id string) *sync.Mutex {
  h:=fnv.New32a()
  _,_=h.Write([]byte(id))
@@ -43,7 +48,8 @@ func transferError(w http.ResponseWriter, status int, detail string) {
 func (a *App) transferRoot() string { return filepath.Join(a.cfg.ContentRoot,".transfers") }
 func (a *App) startContentTransfer(w http.ResponseWriter,r *http.Request) {
  var t contentTransfer
- if json.NewDecoder(http.MaxBytesReader(w,r.Body,128<<10)).Decode(&t)!=nil || len(t.Metadata)==0 || len(t.Metadata)>65536 || !json.Valid(t.Metadata) || t.Size<=0 || t.Size>maxUploadBytes || len(t.Name)>160 || !allowedUploadExt(t.Kind,sanitizeUploadName(t.Name)) || uploadPermission(t.Kind)=="" {
+ decoder:=json.NewDecoder(http.MaxBytesReader(w,r.Body,128<<10))
+ if decoder.Decode(&t)!=nil || decoder.Decode(new(any))!=io.EOF || len(t.Metadata)==0 || len(t.Metadata)>65536 || !json.Valid(t.Metadata) || t.Size<=0 || t.Size>maxUploadBytes || len(t.Name)>160 || !allowedUploadExt(t.Kind,sanitizeUploadName(t.Name)) || uploadPermission(t.Kind)=="" {
   transferError(w,400,"invalid content transfer metadata, file type or size");return
  }
  if !a.requireAdminPermission(w,r,uploadPermission(t.Kind)){return}
@@ -60,8 +66,7 @@ func (a *App) startContentTransfer(w http.ResponseWriter,r *http.Request) {
   lock:=transferMutex(e.Name())
   // Never wait for or remove an active transfer during quota accounting.
   if lock.TryLock(){
-   info,err:=os.Stat(filepath.Join(dir,"data"))
-   expired:=err==nil&&time.Since(info.ModTime())>7*24*time.Hour
+   expired:=transferExpired(dir,time.Now())
    removed:=expired&&os.RemoveAll(dir)==nil
    lock.Unlock()
    if removed{continue}
@@ -71,10 +76,23 @@ func (a *App) startContentTransfer(w http.ResponseWriter,r *http.Request) {
  if count>=32{transferError(w,429,"too many pending uploads; cancel unused transfers");return}
  id:=uuid.NewString();dir:=filepath.Join(root,id)
  if err:=os.Mkdir(dir,0700);err!=nil{uploadStorageError(w,err);return}
- b,err:=json.Marshal(t);if err==nil{err=os.WriteFile(filepath.Join(dir,"metadata"),b,0600)}
- if err==nil{err=os.WriteFile(filepath.Join(dir,"data"),nil,0600)}
+ b,err:=json.Marshal(t);if err==nil{err=writeNewTransferFile(filepath.Join(dir,"metadata"),b)}
+ if err==nil{err=writeNewTransferFile(filepath.Join(dir,"data"),nil)}
+ if err==nil{err=syncTransferDir(dir)}
+ if err==nil{err=syncTransferDir(root)}
+ if err==nil{err=syncTransferDir(filepath.Dir(root))}
  if err!=nil{_ = os.RemoveAll(dir);uploadStorageError(w,err);return}
  writeJSON(w,201,map[string]any{"id":id,"offset":0,"chunk_size":transferChunkBytes})
+}
+// Persist session files before acknowledging creation so a restart can resume them.
+func writeNewTransferFile(path string, data []byte) error {
+ f,err:=os.OpenFile(path,os.O_WRONLY|os.O_CREATE|os.O_EXCL,0600)
+ if err!=nil{return err}
+ _,err=f.Write(data)
+ if err==nil{err=f.Sync()}
+ closeErr:=f.Close()
+ if err==nil{err=closeErr}
+ return err
 }
 func (a *App) openContentTransfer(w http.ResponseWriter,r *http.Request)(contentTransfer,string,bool){
  var t contentTransfer
@@ -86,57 +104,155 @@ func (a *App) openContentTransfer(w http.ResponseWriter,r *http.Request)(content
  if uploadPermission(t.Kind)==""||!a.requireAdminPermission(w,r,uploadPermission(t.Kind)){return t,"",false}
  return t,dir,true
 }
+// A partial non-final chunk cannot be a committed resume boundary.
+func validTransferOffset(offset, size int64) bool {
+ return offset >= 0 && offset <= size && (offset == size || offset%transferChunkBytes == 0)
+}
+// A durable intent precedes every chunk write. Recovery discards only bytes
+// beyond the last acknowledged offset, never a published image.
+func syncTransferDir(dir string) error {
+ d,err:=os.Open(dir);if err!=nil{return err};defer d.Close()
+ return d.Sync()
+}
+func recoverPendingChunk(dir string,size int64) error {
+ marker:=filepath.Join(dir,"pending")
+ b,err:=os.ReadFile(marker)
+ if os.IsNotExist(err){return syncTransferDir(dir)}
+ if err!=nil{return err}
+ offset,err:=strconv.ParseInt(string(b),10,64)
+ if err!=nil||!validTransferOffset(offset,size)||offset==size{return fmt.Errorf("invalid pending chunk journal")}
+ f,err:=os.OpenFile(filepath.Join(dir,"data"),os.O_WRONLY,0600);if err!=nil{return err};defer f.Close()
+ info,err:=f.Stat();if err!=nil{return err}
+ if info.Size()<offset||info.Size()>offset+min(transferChunkBytes,size-offset){return fmt.Errorf("invalid pending chunk size")}
+ if err=f.Truncate(offset);err!=nil{return err}
+ if err=f.Sync();err!=nil{return err}
+ if err=os.Remove(marker);err!=nil{return err}
+ return syncTransferDir(dir)
+}
+func beginPendingChunk(dir string,offset int64) error {
+ tmp:=filepath.Join(dir,"pending.tmp")
+ f,err:=os.OpenFile(tmp,os.O_WRONLY|os.O_CREATE|os.O_TRUNC,0600);if err!=nil{return err}
+ _,err=f.WriteString(strconv.FormatInt(offset,10))
+ if err==nil{err=f.Sync()}
+ closeErr:=f.Close();if err==nil{err=closeErr};if err!=nil{return err}
+ if err=os.Rename(tmp,filepath.Join(dir,"pending"));err!=nil{return err}
+ return syncTransferDir(dir)
+}
 func (a *App) contentTransferStatus(w http.ResponseWriter,r *http.Request){
+ if !canonicalTransferID(chi.URLParam(r,"id")){transferError(w,404,"transfer not found");return}
  lock:=transferMutex(chi.URLParam(r,"id"));lock.Lock();defer lock.Unlock()
  t,dir,ok:=a.openContentTransfer(w,r);if !ok{return}
+ if err:=recoverPendingChunk(dir,t.Size);err!=nil{uploadStorageError(w,err);return}
  info,err:=os.Stat(filepath.Join(dir,"data"));if err!=nil{uploadStorageError(w,err);return}
+ if !validTransferOffset(info.Size(),t.Size){transferError(w,409,"staged upload has an incomplete chunk; cancel and restart");return}
  writeJSON(w,200,map[string]any{"offset":info.Size(),"size":t.Size})
 }
 func (a *App) appendContentTransfer(w http.ResponseWriter,r *http.Request){
+ if !canonicalTransferID(chi.URLParam(r,"id")){transferError(w,404,"transfer not found");return}
  lock:=transferMutex(chi.URLParam(r,"id"));lock.Lock();defer lock.Unlock()
  t,dir,ok:=a.openContentTransfer(w,r);if !ok{return}
+ if err:=recoverPendingChunk(dir,t.Size);err!=nil{uploadStorageError(w,err);return}
  offset,err:=strconv.ParseInt(r.Header.Get("Upload-Offset"),10,64)
  if err!=nil||offset<0{transferError(w,400,"invalid upload offset");return}
  f,err:=os.OpenFile(filepath.Join(dir,"data"),os.O_WRONLY,0600);if err!=nil{uploadStorageError(w,err);return};defer f.Close()
  info,err:=f.Stat();if err!=nil{uploadStorageError(w,err);return}
+ if !validTransferOffset(info.Size(),t.Size){transferError(w,409,"staged upload has an incomplete chunk; cancel and restart");return}
  if offset!=info.Size(){writeJSON(w,409,map[string]any{"detail":"upload offset changed","offset":info.Size()});return}
  expected:=min(transferChunkBytes,t.Size-offset)
  if expected<=0||r.ContentLength!=expected{transferError(w,400,"invalid chunk length");return}
  if _,err=f.Seek(offset,io.SeekStart);err!=nil{uploadStorageError(w,err);return}
+ if err:=beginPendingChunk(dir,offset);err!=nil{uploadStorageError(w,err);return}
  r.Body=http.MaxBytesReader(w,r.Body,expected)
  n,err:=io.Copy(f,r.Body)
  if err==nil&&n==expected{err=f.Sync()}
  if err!=nil||n!=expected||r.Context().Err()!=nil{
   if rollback:=f.Truncate(offset);rollback!=nil{uploadStorageError(w,rollback);return}
+  if rollback:=f.Sync();rollback!=nil{uploadStorageError(w,rollback);return}
   if err!=nil{uploadStorageError(w,err)}else{transferError(w,400,"incomplete chunk")};return
  }
+ if err:=os.Remove(filepath.Join(dir,"pending"));err!=nil{uploadStorageError(w,err);return}
+ if err:=syncTransferDir(dir);err!=nil{uploadStorageError(w,err);return}
  writeJSON(w,200,map[string]any{"offset":offset+n})
+}
+// Stop hashing large staged images promptly when the finalization request is canceled.
+type transferContextReader struct {
+ r *http.Request
+ reader io.Reader
+}
+func (c transferContextReader) Read(p []byte)(int,error){
+ if err:=c.r.Context().Err();err!=nil{return 0,err}
+ return c.reader.Read(p)
 }
 type transferResponse struct{http.ResponseWriter;status int}
 func (w *transferResponse) WriteHeader(s int){w.status=s;w.ResponseWriter.WriteHeader(s)}
 func (a *App) finishContentTransfer(w http.ResponseWriter,r *http.Request){
+ if !canonicalTransferID(chi.URLParam(r,"id")){transferError(w,404,"transfer not found");return}
  lock:=transferMutex(chi.URLParam(r,"id"));lock.Lock();defer lock.Unlock()
  t,dir,ok:=a.openContentTransfer(w,r);if !ok{return}
+ if err:=recoverPendingChunk(dir,t.Size);err!=nil{uploadStorageError(w,err);return}
  f,err:=os.Open(filepath.Join(dir,"data"));if err!=nil{uploadStorageError(w,err);return};defer f.Close()
  info,err:=f.Stat();if err!=nil{uploadStorageError(w,err);return}
+ if !info.Mode().IsRegular(){transferError(w,409,"staged image is not a regular file");return}
  if info.Size()!=t.Size{transferError(w,409,"transfer is not complete");return}
  row,id,ok:=prepareUploadCatalog(w,t.Kind,t.Metadata);if !ok{return}
+ // Use the session UUID as the catalog primary key so a retry cannot create a second record.
+ id=filepath.Base(dir)
+ switch v:=row.(type){
+ case *GoldImage: v.ID=id
+ case *ISOImage: v.ID=id
+ case *DriverPack: v.ID=id
+ case *SoftwarePackage: v.ID=id
+ }
  if err:=a.ensureContentRoot();err!=nil{uploadStorageError(w,err);return}
  hash:=sha256.New()
- n,err:=io.Copy(hash,f)
+ n,err:=io.Copy(hash,transferContextReader{r:r,reader:f})
+ if r.Context().Err()!=nil{return}
  if err!=nil{uploadStorageError(w,err);return}
  if n!=t.Size{transferError(w,409,"staged file size changed");return}
  if r.Context().Err()!=nil{return}
  // Link the verified staged inode instead of copying the entire image.
  // Keep staging until catalog publication succeeds, including ambiguous DB errors.
- path:=filepath.Join(a.cfg.ContentRoot,t.Kind,id+"-"+uuid.NewString()+"-"+sanitizeUploadName(t.Name))
- if err:=os.Link(filepath.Join(dir,"data"),path);err!=nil{uploadStorageError(w,err);return}
+ // The transfer UUID is stable even when catalog preparation generates a new ID.
+ path:=filepath.Join(a.cfg.ContentRoot,t.Kind,id+"-transfer-"+sanitizeUploadName(t.Name))
+ if err:=linkTransferImage(filepath.Join(dir,"data"),path);err!=nil{uploadStorageError(w,err);return}
+ // Persist the new directory entry before publishing a catalog reference.
+ // A successful link alone does not guarantee survival of a power loss.
+ parent,err:=os.Open(filepath.Dir(path))
+ if err!=nil{uploadStorageError(w,err);return}
+ err=parent.Sync()
+ closeErr:=parent.Close()
+ if err==nil{err=closeErr}
+ // A previous attempt may already have published this inode. Never unlink it here.
+ if err!=nil{uploadStorageError(w,err);return}
  response:=&transferResponse{ResponseWriter:w}
  a.publishUploadCatalog(response,r,t.Kind,id,row,path,hex.EncodeToString(hash.Sum(nil)),n)
  if response.status==201{if err:=os.RemoveAll(dir);err!=nil{a.log.Error("completed transfer cleanup failed","error",fmt.Sprint(err))}}
 }
 func (a *App) cancelContentTransfer(w http.ResponseWriter,r *http.Request){
+ if !canonicalTransferID(chi.URLParam(r,"id")){transferError(w,404,"transfer not found");return}
  lock:=transferMutex(chi.URLParam(r,"id"));lock.Lock();defer lock.Unlock()
  _,dir,ok:=a.openContentTransfer(w,r);if !ok{return}
  if err:=os.RemoveAll(dir);err!=nil{uploadStorageError(w,err);return};w.WriteHeader(204)
+}
+
+// Incomplete session creation can leave a directory without a data file.
+// Only expire it after the normal retention period; other stat failures
+// are not evidence that a session is abandoned.
+func transferExpired(dir string, now time.Time) bool {
+ info,err:=os.Stat(filepath.Join(dir,"data"))
+ if os.IsNotExist(err){info,err=os.Stat(dir)}
+ return err==nil && now.Sub(info.ModTime())>7*24*time.Hour
+}
+
+// A retry may reuse only the exact staged inode, never an unrelated file.
+func linkTransferImage(source, destination string) error {
+ info,err:=os.Lstat(source);if err!=nil{return err}
+ if !info.Mode().IsRegular(){return fmt.Errorf("staged image is not a regular file")}
+ if err:=os.Link(source,destination);err!=nil {
+  if !os.IsExist(err){return err}
+  src,srcErr:=os.Lstat(source);if srcErr!=nil{return srcErr}
+  dst,dstErr:=os.Lstat(destination);if dstErr!=nil{return dstErr}
+  if !src.Mode().IsRegular()||!dst.Mode().IsRegular()||!os.SameFile(src,dst){return err}
+ }
+ return nil
 }

@@ -21,6 +21,7 @@ func (a *App) login(w http.ResponseWriter, r *http.Request) {
 	var input struct {
 		Username string `json:"username"`
 		Password string `json:"password"`
+		Code string `json:"code"`
 	}
 	// Bound unauthenticated login payloads before JSON parsing and password work.
 	// Require exactly one JSON object; trailing content is not a valid login.
@@ -41,8 +42,13 @@ func (a *App) login(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 401, map[string]string{"detail": "invalid credentials"})
 		return
 	}
+	if u.MFAEnabled {
+		if input.Code=="" {writeJSON(w,401,map[string]any{"detail":"second factor required","mfa_required":true});return}
+		if !a.consumeMFA(&u,input.Code,time.Now().UTC()) {failedLogins.fail(input.Username,time.Now().UTC());a.audit(r,"login","session","",false,"second factor rejected");writeJSON(w,401,map[string]any{"detail":"invalid or previously used verification code","mfa_required":true});return}
+	}
 	failedLogins.clear(input.Username)
 	s := Session{
+		MFARevision: u.MFARevision,
 		Token:     randomToken(48),
 		UserID:    u.ID,
 		ExpiresAt: time.Now().UTC().Add(12 * time.Hour),
@@ -588,7 +594,7 @@ func (a *App) deploymentAction(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	result := a.db.Model(&DeploymentJob{}).Where("id = ? AND status = ?", id, row.Status).
-		Updates(map[string]any{"status": status, "progress": progress, "current_step": step})
+		Updates(map[string]any{"status": status, "progress": progress, "current_step": step, "remote_image_hash": "", "remote_image_expires": nil})
 	if result.Error != nil {
 		writeJSON(w, 503, map[string]string{"detail": "deployment update failed"})
 		return
@@ -931,8 +937,7 @@ func (a *App) changePassword(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 401, map[string]string{"detail": "current password is incorrect"})
 		return
 	}
-	u.PasswordHash = hashPassword(input.NewPassword)
-	if a.db.Save(u).Error != nil {
+	if a.db.Model(&User{}).Where("id = ?",u.ID).Update("password_hash",hashPassword(input.NewPassword)).Error != nil {
 		writeJSON(w, 500, map[string]string{"detail": "password could not be changed"})
 		return
 	}

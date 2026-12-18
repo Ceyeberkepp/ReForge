@@ -98,6 +98,13 @@ func (a *App) storeUploadPart(w http.ResponseWriter,r *http.Request,kind,id stri
 	if n==0{_ = os.Remove(tmpPath);writeJSON(w,400,map[string]string{"detail":"empty file"});return "","",0,false}
 	if r.Context().Err()!=nil{_ = os.Remove(tmpPath);return "","",0,false}
 	if err:=os.Rename(tmpPath,finalPath);err!=nil{_ = os.Remove(tmpPath);uploadStorageError(w,err);return "","",0,false}
+	// Persist the directory entry before any caller commits the catalog reference.
+	parent,err:=os.Open(dir)
+	if err!=nil{_ = os.Remove(finalPath);uploadStorageError(w,err);return "","",0,false}
+	err=parent.Sync()
+	closeDirErr:=parent.Close()
+	if err==nil{err=closeDirErr}
+	if err!=nil{_ = os.Remove(finalPath);uploadStorageError(w,err);return "","",0,false}
 	return finalPath,hex.EncodeToString(hash.Sum(nil)),n,true
 }
 
