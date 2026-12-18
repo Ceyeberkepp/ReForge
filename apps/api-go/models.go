@@ -212,6 +212,10 @@ type User struct {
 	ID           string    `gorm:"primaryKey" json:"id"`
 	Username     string    `gorm:"uniqueIndex;size:120" json:"username"`
 	PasswordHash string    `json:"-"`
+	MFASecret string `json:"-"`
+	MFALastStep int64 `json:"-"`
+	MFAEnabled bool `json:"mfa_enabled"`
+	MFARevision string `gorm:"size:64" json:"-"`
 	DisplayName string `gorm:"size:120" json:"display_name"`
 	Email string `gorm:"size:254" json:"email"`
 	Role         string    `gorm:"size:40" json:"role"`
@@ -282,6 +286,7 @@ type PXETask struct {
 }
 
 type PXEAccessToken struct {
+	MFARevision string `gorm:"size:64" json:"-"`
 	Token     string    `gorm:"primaryKey;size:96" json:"-"`
 	UserID    string    `gorm:"index" json:"user_id"`
 	ExpiresAt time.Time `gorm:"index" json:"expires_at"`
@@ -289,6 +294,7 @@ type PXEAccessToken struct {
 }
 
 type Session struct {
+	MFARevision string `gorm:"size:64" json:"-"`
 	Token     string `gorm:"primaryKey;size:96"`
 	UserID    string `gorm:"index"`
 	ExpiresAt time.Time `gorm:"index"`
@@ -364,7 +370,7 @@ func migrate(db *gorm.DB) error {
 	return db.AutoMigrate(
 		&GoldImage{}, &SoftwarePackage{}, &DriverPack{}, &Department{}, &Host{},
 		&DirectoryConfig{}, &DeploymentJob{}, &PXEConfig{},
-		&AuditEvent{}, &User{}, &UserGroup{}, &ISOImage{}, &CloneImage{}, &BrandingAsset{}, &PXETask{}, &PXEAccessToken{}, &Session{}, &ComplianceReview{},
+		&AuditEvent{}, &User{}, &UserGroup{}, &ISOImage{}, &CloneImage{}, &BrandingAsset{}, &PXETask{}, &PXEAccessToken{}, &Session{}, &ComplianceReview{}, &MFAEnrollment{}, &MFARecovery{},
 	)
 }
 

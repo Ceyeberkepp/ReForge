@@ -164,6 +164,10 @@ func (a *App) auth(next http.Handler) http.Handler {
 			writeJSON(w, http.StatusUnauthorized, map[string]string{"detail": "authentication required"})
 			return
 		}
+		if !validMFASession(u.MFARevision,s.MFARevision,u.MFAEnabled) {
+			writeJSON(w,http.StatusUnauthorized,map[string]string{"detail":"authentication required"})
+			return
+		}
 		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), userKey, &u)))
 	})
 }
