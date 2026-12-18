@@ -32,3 +32,20 @@ func TestMFARecoveryDigestScope(t *testing.T){
  if recoveryDigest("user-a",code)==recoveryDigest("user-b",code){t.Fatal("recovery code is not account-bound")}
  if recoveryDigest("user-a",code)!=recoveryDigest("user-a",strings.ToLower(code)){t.Fatal("case normalization mismatch")}
 }
+
+func TestMFASessionRevisionTransitions(t *testing.T){
+ for _,tc:=range []struct{account,session string;enabled,want bool}{
+  {"","",false,true}, // unchanged legacy account
+  {"","",true,false}, // MFA account cannot accept unbound sessions
+  {"new","",true,false}, // concurrent password-only login before enable
+  {"new","new",true,true},
+  {"disabled","new",false,false}, // session issued before disable
+  {"disabled","",false,false}, // stale pre-enrollment session or PXE token
+  {"disabled","disabled",false,true},
+  {"re-enrolled","new",true,false},
+ }{
+  if validMFASession(tc.account,tc.session,tc.enabled)!=tc.want{
+   t.Errorf("revision check failed for %+v",tc)
+  }
+ }
+}
