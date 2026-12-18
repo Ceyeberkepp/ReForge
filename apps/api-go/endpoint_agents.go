@@ -7,6 +7,8 @@ import (
  "fmt"
  "io"
  "net/http"
+ "net"
+ "os"
  "strings"
  "time"
 
@@ -43,7 +45,22 @@ func validAgentToken(token string)bool{
  for _,c:=range token{if !(c>='a'&&c<='z'||c>='A'&&c<='Z'||c>='0'&&c<='9'||c=='-'||c=='_'){return false}}
  return true
 }
-func agentHTTPS(r *http.Request)bool{return r.TLS!=nil||r.Header.Get("X-Forwarded-Proto")=="https"}
+// Forwarded transport information is trusted only from explicitly configured
+// reverse proxy addresses, never from arbitrary API clients.
+func agentHTTPS(r *http.Request)bool{
+ if r.TLS!=nil{return true}
+ values:=r.Header.Values("X-Forwarded-Proto")
+ if len(values)!=1||values[0]!="https"{return false}
+ host,_,err:=net.SplitHostPort(r.RemoteAddr)
+ if err!=nil{return false}
+ peer:=net.ParseIP(host)
+ if peer==nil{return false}
+ for _,raw:=range strings.Split(os.Getenv("REFORGE_AGENT_TRUSTED_PROXY_IPS"),","){
+  allowed:=net.ParseIP(strings.TrimSpace(raw))
+  if allowed!=nil&&peer.Equal(allowed){return true}
+ }
+ return false
+}
 func agentInput(w http.ResponseWriter,r *http.Request,v any)bool{
  d:=json.NewDecoder(http.MaxBytesReader(w,r.Body,8192));d.DisallowUnknownFields()
  if d.Decode(v)!=nil||d.Decode(new(any))!=io.EOF{writeJSON(w,400,map[string]string{"detail":"invalid agent request"});return false};return true
