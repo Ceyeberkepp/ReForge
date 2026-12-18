@@ -23,7 +23,9 @@ func (e *responseError) Error() string{return fmt.Sprintf("server returned HTTP 
 func post(server,path,credential string,payload,out any)error{
  b,e:=json.Marshal(payload);if e!=nil{return e};r,e:=http.NewRequest("POST",server+path,bytes.NewReader(b));if e!=nil{return e};r.Header.Set("Content-Type","application/json");if credential!=""{r.Header.Set("Authorization","Bearer "+credential)}
  res,e:=client.Do(r);if e!=nil{return e};defer res.Body.Close();if res.StatusCode<200||res.StatusCode>=300{return &responseError{status:res.StatusCode}}
- return json.NewDecoder(io.LimitReader(res.Body,65536)).Decode(out)
+ body,e:=io.ReadAll(io.LimitReader(res.Body,65537));if e!=nil{return e}
+ if len(body)>65536{return fmt.Errorf("agent response exceeds size limit")}
+ return json.Unmarshal(body,out)
 }
 func run()error{
  if len(os.Args)!=3{return fmt.Errorf("usage: reforge-agent enroll|run CONFIG_PATH")}
