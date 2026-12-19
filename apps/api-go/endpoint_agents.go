@@ -122,7 +122,13 @@ func (a *App) endpointCheckIn(w http.ResponseWriter,r *http.Request){
  if err!=nil{writeJSON(w,409,map[string]string{"detail":"check-in rejected"});return}
  writeJSON(w,200,map[string]any{"ok":true,"check_in_seconds":60})
 }
+func (a *App) endpointAgentStatus(w http.ResponseWriter,r *http.Request){
+ if !a.requireFullAdmin(w,r){return}
+ w.Header().Set("Cache-Control","no-store")
+ writeJSON(w,200,map[string]bool{"enrollment_https_ready":agentHTTPS(r)})
+}
 func (a *App) listEndpointAgents(w http.ResponseWriter,r *http.Request){
+ w.Header().Set("Cache-Control","no-store")
  rows:=[]EndpointAgent{}
  if err:=a.db.Find(&rows).Error;err!=nil{writeJSON(w,503,map[string]string{"detail":"agent inventory unavailable"});return}
  writeJSON(w,200,rows)
