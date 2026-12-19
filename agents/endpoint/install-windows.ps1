@@ -26,8 +26,27 @@ if ((Get-FileHash -LiteralPath $source.FullName -Algorithm SHA256).Hash -ne $Exp
     throw 'Executable checksum mismatch.'
 }
 
-# Use well-known SIDs rather than localized account names. LocalService is
-# unprivileged; it may modify only agent state, never the installed executable.
+# Service creation through the local Service Control Manager (via CIM);
+# the command line contains paths only, never enrollment credentials.
+$command = '"' + $target + '" service "' + $config + '"'
+$result = Invoke-CimMethod -ClassName Win32_Service -MethodName Create -Arguments @{
+    Name=$serviceName
+    DisplayName='ReForge Endpoint Agent'
+    PathName=$command
+    ServiceType=[uint32]16
+    ErrorControl=[uint32]1
+    StartMode='Automatic'
+    DesktopInteract=$false
+    StartName='NT AUTHORITY\LocalService'
+    StartPassword=''
+}
+if ($result.ReturnValue -ne 0) { throw "Service creation failed: $($result.ReturnValue)" }
+& "$env:SystemRoot\System32\sc.exe" sidtype $serviceName unrestricted
+if ($LASTEXITCODE -ne 0) { throw 'Could not enable the service-specific SID.' }
+$serviceSid = [System.Security.Principal.NTAccount]::new('NT SERVICE',$serviceName).Translate([System.Security.Principal.SecurityIdentifier])
+
+# Use well-known administrator SIDs and the dedicated service SID, rather than
+# granting access to every process running under the shared LocalService account.
 function New-PrivateAgentDirectory([string]$Path, [bool]$Writable) {
     $dir = New-Item -ItemType Directory -Path $Path -ErrorAction Stop
     if (($dir.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) { throw "Reparse point rejected: $Path" }
@@ -35,7 +54,6 @@ function New-PrivateAgentDirectory([string]$Path, [bool]$Writable) {
     $acl.SetAccessRuleProtection($true, $false)
     $admin = New-Object System.Security.Principal.SecurityIdentifier('S-1-5-32-544')
     $system = New-Object System.Security.Principal.SecurityIdentifier('S-1-5-18')
-    $localService = New-Object System.Security.Principal.SecurityIdentifier('S-1-5-19')
     $acl.SetOwner($admin)
     $inherit = [System.Security.AccessControl.InheritanceFlags]'ContainerInherit, ObjectInherit'
     $propagate = [System.Security.AccessControl.PropagationFlags]::None
@@ -44,10 +62,11 @@ function New-PrivateAgentDirectory([string]$Path, [bool]$Writable) {
         $acl.AddAccessRule([System.Security.AccessControl.FileSystemAccessRule]::new($sid,'FullControl',$inherit,$propagate,$allow))
     }
     $rights = if ($Writable) { 'Modify' } else { 'ReadAndExecute' }
-    $acl.AddAccessRule([System.Security.AccessControl.FileSystemAccessRule]::new($localService,$rights,$inherit,$propagate,$allow))
+    $acl.AddAccessRule([System.Security.AccessControl.FileSystemAccessRule]::new($serviceSid,$rights,$inherit,$propagate,$allow))
     Set-Acl -LiteralPath $Path -AclObject $acl
     if (-not (Get-Acl -LiteralPath $Path).AreAccessRulesProtected) { throw "Private ACL verification failed: $Path" }
 }
+try {
 New-PrivateAgentDirectory $programDir $false
 New-PrivateAgentDirectory $stateDir $true
 Copy-Item -LiteralPath $source.FullName -Destination $target
@@ -73,22 +92,6 @@ try {
     Remove-Variable token,json -ErrorAction SilentlyContinue
 }
 
-try {
-    # Service creation through the local Service Control Manager (via CIM);
-    # the command line contains paths only, never enrollment credentials.
-    $command = '"' + $target + '" service "' + $config + '"'
-    $result = Invoke-CimMethod -ClassName Win32_Service -MethodName Create -Arguments @{
-        Name=$serviceName
-        DisplayName='ReForge Endpoint Agent'
-        PathName=$command
-        ServiceType=[uint32]16
-        ErrorControl=[uint32]1
-        StartMode='Automatic'
-        DesktopInteract=$false
-        StartName='NT AUTHORITY\LocalService'
-        StartPassword=''
-    }
-    if ($result.ReturnValue -ne 0) { throw "Service creation failed: $($result.ReturnValue)" }
     Start-Service -Name $serviceName
     $deadline = (Get-Date).AddSeconds(35)
     do {
