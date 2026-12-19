@@ -78,4 +78,11 @@ func run()error{
   fmt.Fprintln(os.Stderr,"check-in failed:",e);delay=time.Minute
  }else{fmt.Println("inventory check-in accepted")};time.Sleep(delay)}
 }
-func main(){if e:=run();e!=nil{fmt.Fprintln(os.Stderr,e);os.Exit(1)}}
+func main(){
+ if e:=run();e!=nil{
+  fmt.Fprintln(os.Stderr,e)
+  var status *responseError
+  if errors.As(e,&status)&&(status.status==http.StatusUnauthorized||status.status==http.StatusForbidden){os.Exit(3)}
+  os.Exit(1)
+ }
+}
