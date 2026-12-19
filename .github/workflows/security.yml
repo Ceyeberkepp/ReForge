@@ -91,3 +91,22 @@ jobs:
           go vet ./...
           go test ./...
           go build ./...
+      - name: Package verified native agent
+        shell: bash
+        working-directory: agents/endpoint
+        run: |
+          mkdir -p dist
+          if [ "$RUNNER_OS" = Windows ]; then
+            go build -trimpath -o dist/reforge-agent.exe .
+          else
+            go build -trimpath -o dist/reforge-agent .
+            bash -n install-linux.sh
+            cp install-linux.sh dist/
+          fi
+          (cd dist && sha256sum reforge-agent* > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: reforge-endpoint-${{ matrix.os }}
+          path: agents/endpoint/dist/
+          if-no-files-found: error
+          retention-days: 14
