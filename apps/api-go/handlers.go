@@ -363,7 +363,11 @@ func (a *App) saveHost(w http.ResponseWriter, r *http.Request) {
 
 func (a *App) deleteHost(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
-	err := a.db.Delete(&Host{}, "id = ?", id).Error
+	err := a.db.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Where("host_id = ?",id).Delete(&EndpointEnrollment{}).Error; err != nil { return err }
+		if err := tx.Where("host_id = ?",id).Delete(&EndpointAgent{}).Error; err != nil { return err }
+		return tx.Delete(&Host{}, "id = ?", id).Error
+	})
 	a.audit(r, "delete", "host", id, err == nil, "")
 	if err != nil {
 		writeJSON(w, 400, map[string]string{"detail": "delete failed"})
