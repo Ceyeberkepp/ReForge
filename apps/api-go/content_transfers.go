@@ -2,6 +2,7 @@ package main
 
 import (
  "encoding/json"
+ "bytes"
  "fmt"
  "hash/fnv"
  "io"
@@ -68,8 +69,9 @@ func (a *App) startContentTransfer(w http.ResponseWriter,r *http.Request) {
   if lock.TryLock(){
    expired:=transferExpired(dir,time.Now())
    removed:=expired&&os.RemoveAll(dir)==nil
+   receipt,_:=readTransferReceipt(dir,0)
    lock.Unlock()
-   if removed{continue}
+   if removed||receipt!=nil{continue}
   }
   count++
  }
@@ -138,10 +140,35 @@ func beginPendingChunk(dir string,offset int64) error {
  if err=os.Rename(tmp,filepath.Join(dir,"pending"));err!=nil{return err}
  return syncTransferDir(dir)
 }
+type transferReceipt struct {
+ ID string `json:"id"`
+ Path string `json:"path"`
+ Checksum string `json:"checksum"`
+ Size int64 `json:"size"`
+}
+func readTransferReceipt(dir string,size int64)(*transferReceipt,error){
+ b,err:=os.ReadFile(filepath.Join(dir,"receipt"))
+ if os.IsNotExist(err){return nil,nil}
+ if err!=nil{return nil,err}
+ var receipt transferReceipt
+ if json.Unmarshal(b,&receipt)!=nil||receipt.ID!=filepath.Base(dir)||receipt.Path==""||receipt.Size<=0||(size>0&&receipt.Size!=size)||len(receipt.Checksum)!=64{return nil,fmt.Errorf("invalid transfer completion receipt")}
+ if _,err=hex.DecodeString(receipt.Checksum);err!=nil{return nil,err}
+ return &receipt,nil
+}
+func saveTransferReceipt(dir string,receipt transferReceipt)error{
+ tmp:=filepath.Join(dir,"receipt.tmp")
+ if err:=os.Remove(tmp);err!=nil&&!os.IsNotExist(err){return err}
+ b,err:=json.Marshal(receipt);if err!=nil{return err}
+ if err=writeNewTransferFile(tmp,b);err!=nil{return err}
+ if err=os.Rename(tmp,filepath.Join(dir,"receipt"));err!=nil{return err}
+ return syncTransferDir(dir)
+}
+
 func (a *App) contentTransferStatus(w http.ResponseWriter,r *http.Request){
  if !canonicalTransferID(chi.URLParam(r,"id")){transferError(w,404,"transfer not found");return}
  lock:=transferMutex(chi.URLParam(r,"id"));lock.Lock();defer lock.Unlock()
  t,dir,ok:=a.openContentTransfer(w,r);if !ok{return}
+ if receipt,err:=readTransferReceipt(dir,t.Size);err!=nil{uploadStorageError(w,err);return}else if receipt!=nil{writeJSON(w,200,map[string]any{"offset":receipt.Size,"size":receipt.Size,"completed":true,"result":receipt});return}
  if err:=recoverPendingChunk(dir,t.Size);err!=nil{uploadStorageError(w,err);return}
  info,err:=os.Stat(filepath.Join(dir,"data"));if err!=nil{uploadStorageError(w,err);return}
  if !validTransferOffset(info.Size(),t.Size){transferError(w,409,"staged upload has an incomplete chunk; cancel and restart");return}
@@ -151,6 +178,7 @@ func (a *App) appendContentTransfer(w http.ResponseWriter,r *http.Request){
  if !canonicalTransferID(chi.URLParam(r,"id")){transferError(w,404,"transfer not found");return}
  lock:=transferMutex(chi.URLParam(r,"id"));lock.Lock();defer lock.Unlock()
  t,dir,ok:=a.openContentTransfer(w,r);if !ok{return}
+ if receipt,err:=readTransferReceipt(dir,t.Size);err!=nil{uploadStorageError(w,err);return}else if receipt!=nil{transferError(w,409,"transfer already completed");return}
  if err:=recoverPendingChunk(dir,t.Size);err!=nil{uploadStorageError(w,err);return}
  offset,err:=strconv.ParseInt(r.Header.Get("Upload-Offset"),10,64)
  if err!=nil||offset<0{transferError(w,400,"invalid upload offset");return}
@@ -183,12 +211,16 @@ func (c transferContextReader) Read(p []byte)(int,error){
  if err:=c.r.Context().Err();err!=nil{return 0,err}
  return c.reader.Read(p)
 }
-type transferResponse struct{http.ResponseWriter;status int}
-func (w *transferResponse) WriteHeader(s int){w.status=s;w.ResponseWriter.WriteHeader(s)}
+// Buffer the small catalog response until its completion receipt is durable.
+type transferResponse struct{header http.Header;status int;body bytes.Buffer}
+func (w *transferResponse) Header()http.Header{return w.header}
+func (w *transferResponse) WriteHeader(s int){w.status=s}
+func (w *transferResponse) Write(b []byte)(int,error){if w.status==0{w.status=200};return w.body.Write(b)}
 func (a *App) finishContentTransfer(w http.ResponseWriter,r *http.Request){
  if !canonicalTransferID(chi.URLParam(r,"id")){transferError(w,404,"transfer not found");return}
  lock:=transferMutex(chi.URLParam(r,"id"));lock.Lock();defer lock.Unlock()
  t,dir,ok:=a.openContentTransfer(w,r);if !ok{return}
+ if receipt,err:=readTransferReceipt(dir,t.Size);err!=nil{uploadStorageError(w,err);return}else if receipt!=nil{writeJSON(w,201,receipt);return}
  if err:=recoverPendingChunk(dir,t.Size);err!=nil{uploadStorageError(w,err);return}
  f,err:=os.Open(filepath.Join(dir,"data"));if err!=nil{uploadStorageError(w,err);return};defer f.Close()
  info,err:=f.Stat();if err!=nil{uploadStorageError(w,err);return}
@@ -224,14 +256,26 @@ func (a *App) finishContentTransfer(w http.ResponseWriter,r *http.Request){
  if err==nil{err=closeErr}
  // A previous attempt may already have published this inode. Never unlink it here.
  if err!=nil{uploadStorageError(w,err);return}
- response:=&transferResponse{ResponseWriter:w}
- a.publishUploadCatalog(response,r,t.Kind,id,row,path,hex.EncodeToString(hash.Sum(nil)),n)
- if response.status==201{if err:=os.RemoveAll(dir);err!=nil{a.log.Error("completed transfer cleanup failed","error",fmt.Sprint(err))}}
+ sum:=hex.EncodeToString(hash.Sum(nil))
+ response:=&transferResponse{header:make(http.Header)}
+ a.publishUploadCatalog(response,r,t.Kind,id,row,path,sum,n)
+ if response.status==201{
+  receipt:=transferReceipt{ID:id,Path:path,Checksum:sum,Size:n}
+  if err:=saveTransferReceipt(dir,receipt);err!=nil{uploadStorageError(w,err);return}
+  // Keep the small owner-bound receipt, but release the staged hard link.
+  if err:=f.Close();err!=nil{a.log.Error("completed transfer close failed","error",fmt.Sprint(err))}
+  if err:=os.Remove(filepath.Join(dir,"data"));err!=nil{a.log.Error("completed transfer cleanup failed","error",fmt.Sprint(err))}
+  if err:=syncTransferDir(dir);err!=nil{a.log.Error("completed transfer directory sync failed","error",fmt.Sprint(err))}
+ }
+ for key,values:=range response.header{for _,value:=range values{w.Header().Add(key,value)}}
+ w.WriteHeader(response.status)
+ _,_=w.Write(response.body.Bytes())
 }
 func (a *App) cancelContentTransfer(w http.ResponseWriter,r *http.Request){
  if !canonicalTransferID(chi.URLParam(r,"id")){transferError(w,404,"transfer not found");return}
  lock:=transferMutex(chi.URLParam(r,"id"));lock.Lock();defer lock.Unlock()
- _,dir,ok:=a.openContentTransfer(w,r);if !ok{return}
+ t,dir,ok:=a.openContentTransfer(w,r);if !ok{return}
+ if receipt,err:=readTransferReceipt(dir,t.Size);err!=nil{uploadStorageError(w,err);return}else if receipt!=nil{transferError(w,409,"transfer already completed");return}
  if err:=os.RemoveAll(dir);err!=nil{uploadStorageError(w,err);return};w.WriteHeader(204)
 }
 
