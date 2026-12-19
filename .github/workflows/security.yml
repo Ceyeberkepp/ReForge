@@ -73,3 +73,40 @@ jobs:
           scanners: vuln,secret,misconfig
           severity: HIGH,CRITICAL
           exit-code: "1"
+
+  go-endpoint:
+    strategy:
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: apps/api-go/go.mod
+          cache-dependency-path: agents/endpoint/go.mod
+      - name: Endpoint agent build and tests
+        working-directory: agents/endpoint
+        run: |
+          go vet ./...
+          go test ./...
+          go build ./...
+      - name: Package verified native agent
+        shell: bash
+        working-directory: agents/endpoint
+        run: |
+          mkdir -p dist
+          if [ "$RUNNER_OS" = Windows ]; then
+            go build -trimpath -o dist/reforge-agent.exe .
+          else
+            go build -trimpath -o dist/reforge-agent .
+            bash -n install-linux.sh
+            cp install-linux.sh dist/
+          fi
+          (cd dist && sha256sum reforge-agent* > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: reforge-endpoint-${{ matrix.os }}
+          path: agents/endpoint/dist/
+          if-no-files-found: error
+          retention-days: 14
