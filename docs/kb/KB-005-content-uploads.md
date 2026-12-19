@@ -50,3 +50,7 @@ docker compose --env-file .env -f infra/docker-compose.yml logs --tail=100 api
 ```
 
 Confirm sufficient free disk space before retrying a large ISO/image.
+
+## Resume after an interrupted browser upload
+
+For new gold images, ISOs, drivers and software packages, keep the same selected file and metadata in the same browser tab and submit again after connectivity returns. The client reads the server-acknowledged offset and does not delete the resumable transfer after an ambiguous error. A completed owner-bound receipt allows retry after a lost finalization response without creating a second catalog row; the server retains the small receipt for up to seven days, releasing the temporary data link after publication. Refreshing the page, changing the selected file or signing out does not preserve the browser's in-memory session. If a session expires, verify the catalog before starting another upload. File replacement on existing records still uses the single-request upload path.
