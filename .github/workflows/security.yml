@@ -84,13 +84,21 @@ jobs:
       - uses: actions/setup-go@v6
         with:
           go-version-file: apps/api-go/go.mod
-          cache-dependency-path: agents/endpoint/go.mod
+          cache-dependency-path: agents/endpoint/go.sum
       - name: Endpoint agent build and tests
         working-directory: agents/endpoint
         run: |
           go vet ./...
           go test ./...
           go build ./...
+      - name: Validate Windows installer syntax
+        if: runner.os == 'Windows'
+        shell: pwsh
+        working-directory: agents/endpoint
+        run: |
+          $tokens = $null; $errors = $null
+          [void][System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PWD 'install-windows.ps1'), [ref]$tokens, [ref]$errors)
+          if ($errors.Count -gt 0) { $errors | Write-Error; exit 1 }
       - name: Package verified native agent
         shell: bash
         working-directory: agents/endpoint
@@ -98,6 +106,7 @@ jobs:
           mkdir -p dist
           if [ "$RUNNER_OS" = Windows ]; then
             go build -trimpath -o dist/reforge-agent.exe .
+            cp install-windows.ps1 dist/
           else
             go build -trimpath -o dist/reforge-agent .
             bash -n install-linux.sh
