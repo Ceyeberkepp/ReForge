@@ -19,7 +19,7 @@ reforge-agent enroll CONFIG_PATH
 reforge-agent run CONFIG_PATH
 ```
 
-Use a new configuration path in a private administrator-controlled directory. The token is consumed by enrollment; remove it from the process environment afterward. The resulting credential is host-scoped and revocable. On Linux, the file is created with mode 0600. On Windows, the entire configuration is encrypted with the native current-user Data Protection API (DPAPI). Run enrollment and the agent under the same Windows account; the configuration cannot be transferred to an unrelated user. Existing plaintext Windows preview configurations are rejected; revoke the old credential and enroll again using a new path. Windows still requires administrator-managed restrictive directory and file ACLs to prevent unauthorized replacement or deletion; automatic ACL enforcement and native service installation remain outstanding.
+Use a new configuration path in a private administrator-controlled directory. The token is consumed by enrollment; remove it from the process environment afterward. The resulting credential is host-scoped and revocable. On Linux, the file is created with mode 0600. On Windows, the entire configuration is encrypted with the native current-user Data Protection API (DPAPI). Run enrollment and the agent under the same Windows account; the configuration cannot be transferred to an unrelated user. Existing plaintext Windows preview configurations are rejected; revoke the old credential and enroll again using a new path. Use the Windows installer below to establish restrictive directory ACLs and run the native service. Manual CLI use still requires administrator-managed restrictive directory and file ACLs.
 
 Check-in reports hostname, OS, architecture, CPU count and agent version. Successful inventory submission requires an explicit server acknowledgement. The default interval is 60 seconds; the client accepts server-supplied intervals from 30 to 300 seconds. Authentication failures stop the agent and require administrator review rather than retrying a revoked credential forever.
 
@@ -37,4 +37,16 @@ sudo bash install-linux.sh ./reforge-agent EXPECTED_SHA256
 
 The installer prompts for a trusted HTTPS origin and the one-use enrollment token, creates a dedicated unprivileged service account, enrolls with private file permissions and registers a hardened systemd service. It does not overwrite an existing different agent binary or service definition. The enrollment token is not written into the unit or passed as a command-line argument. Check `systemctl status reforge-agent` and confirm the first check-in under Hosts (PXE) → Endpoint agents.
 
-The Windows artifact is a native CLI executable with current-user DPAPI configuration protection. Windows service installation and restrictive ACL automation are not yet included. Do not deploy it as a production Windows service until those steps are verified.
+## Install a Windows test endpoint
+
+After the security workflow succeeds, download the `reforge-endpoint-windows-latest` artifact. Verify its provenance and use the binary hash from `SHA256SUMS`. From an elevated PowerShell session:
+
+```powershell
+.\install-windows.ps1 -Binary .\reforge-agent.exe -ExpectedSha256 EXPECTED_SHA256
+```
+
+The script registers a native Windows service (`ReForgeEndpoint`) using LocalService, enables the dedicated service SID, and creates separate protected program and state directories. Only Administrators, SYSTEM, and that service SID receive access; the executable directory is read-only to the service. Enrollment is entered interactively and passed through a one-use ACL-protected file removed by the service before network enrollment. The service writes a current-user DPAPI-protected configuration under its own account and performs inventory check-ins. It stops on rejected credentials and does not configure automatic recovery retries.
+
+Confirm `Get-Service ReForgeEndpoint` reports Running, then verify a fresh check-in under Hosts (PXE) → Endpoint agents. CI exercises enrollment handoff and cancellation in a Windows process, but does not by itself prove service-account DPAPI, ACLs, or Windows Service Control Manager operation on an installed system. Test those before production deployment.
+
+The installer refuses existing service and directory paths. If setup fails, review the stopped service and the restricted state directory; revoke any issued credential from the UI before removing installation files and attempting re-enrollment. The installer does not silently overwrite or delete a previous configuration.
