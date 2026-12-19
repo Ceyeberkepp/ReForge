@@ -46,6 +46,7 @@ Type=simple
 User=reforge-agent
 ExecStart=/usr/local/bin/reforge-agent run /var/lib/reforge-agent/config.json
 Restart=on-failure
+RestartPreventExitStatus=3
 RestartSec=60
 NoNewPrivileges=true
 PrivateTmp=true
