@@ -26,3 +26,15 @@ Check-in reports hostname, OS, architecture, CPU count and agent version. Succes
 ## Release gate
 
 Verify native Windows and Linux builds, proxy trust, enrollment/revocation, private credential storage, and actual deployment with a trusted HTTPS certificate before enabling the agent in production.
+
+## Install a Linux test endpoint
+
+After the security workflow succeeds, download the `reforge-endpoint-ubuntu-latest` workflow artifact. Verify its provenance in the relevant GitHub Actions run and use the expected binary hash from `SHA256SUMS`. The installer does not download executable code or accept an unverified binary.
+
+```bash
+sudo bash install-linux.sh ./reforge-agent EXPECTED_SHA256
+```
+
+The installer prompts for a trusted HTTPS origin and the one-use enrollment token, creates a dedicated unprivileged service account, enrolls with private file permissions and registers a hardened systemd service. It does not overwrite an existing different agent binary or service definition. The enrollment token is not written into the unit or passed as a command-line argument. Check `systemctl status reforge-agent` and confirm the first check-in under Hosts (PXE) → Endpoint agents.
+
+The Windows artifact is a native CLI executable with current-user DPAPI configuration protection. Windows service installation and restrictive ACL automation are not yet included. Do not deploy it as a production Windows service until those steps are verified.
