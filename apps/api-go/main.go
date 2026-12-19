@@ -103,6 +103,7 @@ func main() {
 
 		protected.Get("/api/hosts", app.withPermission("hosts.read", app.listHosts))
 		protected.Get("/api/agents", app.withPermission("hosts.read", app.listEndpointAgents))
+		protected.Get("/api/agents/status", app.endpointAgentStatus)
 		protected.Post("/api/hosts/{id}/agent-enrollment", app.issueEndpointEnrollment)
 		protected.Delete("/api/hosts/{id}/agent", app.revokeEndpointAgent)
 		protected.Post("/api/hosts", app.withPermission("hosts.write", app.saveHost))
