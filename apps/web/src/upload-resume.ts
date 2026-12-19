@@ -55,7 +55,8 @@ export async function uploadResumable(request:Request,kind:string,file:File,onPr
    if(failure)throw failure;
    onProgress?.(Math.min(99,Math.floor(offset/file.size*100)));
   }
-  onProgress?.(100);
+  // All bytes are staged, but catalog publication is not yet verified.
+  onProgress?.(99);
   let failure:unknown;
   for(let attempt=0;attempt<3;attempt++){
    try{return complete(await timed(request,endpoint+"/finish",{method:"POST"},1800000))}
