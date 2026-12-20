@@ -19,12 +19,12 @@ async function timed(request:Request,path:string,init:RequestInit={},ms=300000){
  try{return await request(path,{...init,signal:controller.signal})}finally{clearTimeout(timer)}
 }
 const pause=(attempt:number)=>new Promise<void>(resolve=>setTimeout(resolve,250*(attempt+1)));
-export async function uploadResumable(request:Request,kind:string,file:File,onProgress:((n:number)=>void)|undefined,metadata:any){
- const key=JSON.stringify([kind,metadata]),byFile=sessions.get(file)||new Map<string,Session>();
+export async function uploadResumable(request:Request,kind:string,file:File,onProgress:((n:number)=>void)|undefined,metadata:any,targetId?:string){
+ const key=JSON.stringify([kind,metadata,targetId||""]),byFile=sessions.get(file)||new Map<string,Session>();
  sessions.set(file,byFile);
  let session=byFile.get(key);
  if(!session){
-  const created=await timed(request,"/api/content-transfers",{method:"POST",body:JSON.stringify({kind,name:file.name,size:file.size,metadata})});
+  const created=await timed(request,"/api/content-transfers",{method:"POST",body:JSON.stringify({kind,name:file.name,size:file.size,metadata,target_id:targetId||undefined})});
   if(typeof created.id!=="string"||!created.id||!Number.isSafeInteger(created.chunk_size)||created.chunk_size<=0||created.chunk_size>64*1024*1024||created.offset!==0)throw new Error("Invalid upload session response");
   session={id:created.id,chunkSize:created.chunk_size};byFile.set(key,session);sessionIndex.set(session.id,{map:byFile,key});
  }
