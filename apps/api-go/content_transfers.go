@@ -273,7 +273,7 @@ func (a *App) finishContentTransfer(w http.ResponseWriter,r *http.Request){
 }
 func (a *App) cancelContentTransfer(w http.ResponseWriter,r *http.Request){
  if !canonicalTransferID(chi.URLParam(r,"id")){transferError(w,404,"transfer not found");return}
- lock:=transferMutex(chi.URLParam(r,"id"));lock.Lock();defer lock.Unlock()
+ lock:=transferMutex(chi.URLParam(r,"id"));if !lock.TryLock(){transferError(w,409,"transfer is busy; retry cancellation later");return};defer lock.Unlock()
  t,dir,ok:=a.openContentTransfer(w,r);if !ok{return}
  if receipt,err:=readTransferReceipt(dir,t.Size);err!=nil{uploadStorageError(w,err);return}else if receipt!=nil{transferError(w,409,"transfer already completed");return}
  if err:=os.RemoveAll(dir);err!=nil{uploadStorageError(w,err);return};w.WriteHeader(204)
