@@ -68,6 +68,7 @@ func main() {
 		protected.Get("/api/content-transfers", app.listPendingUploads)
 		protected.Post("/api/content-transfers", app.startContentTransfer)
 		protected.Get("/api/content-transfers/{id}", app.contentTransferStatus)
+		protected.Get("/api/content-transfers/{id}/prefix", app.contentTransferPrefix)
 		protected.Put("/api/content-transfers/{id}", app.appendContentTransfer)
 		protected.Post("/api/content-transfers/{id}/finish", app.finishContentTransfer)
 		protected.Delete("/api/content-transfers/{id}", app.cancelContentTransfer)
