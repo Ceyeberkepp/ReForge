@@ -1,7 +1,11 @@
 type Request = (path:string, init?:RequestInit)=>Promise<any>;
 type Session = {id:string;chunkSize:number};
 let sessions = new WeakMap<File,Map<string,Session>>();
-export function resetUploadSessions(){sessions=new WeakMap()}
+const sessionIndex=new Map<string,{map:Map<string,Session>;key:string}>();
+const activeTransfers=new Set<string>();
+export function isUploadActive(id:string){return activeTransfers.has(id)}
+export function forgetUploadSession(id:string){const entry=sessionIndex.get(id);if(entry?.map.get(entry.key)?.id===id)entry.map.delete(entry.key);sessionIndex.delete(id)}
+export function resetUploadSessions(){sessions=new WeakMap();sessionIndex.clear()}
 
 function validResult(result:any,session:Session,size:number){
  if(!result||result.id!==session.id||typeof result.path!=="string"||!result.path||result.size!==size||typeof result.checksum!=="string"||!/^[a-f0-9]{64}$/i.test(result.checksum))throw new Error("Catalog finalization did not return a valid stored file");
@@ -22,11 +26,13 @@ export async function uploadResumable(request:Request,kind:string,file:File,onPr
  if(!session){
   const created=await timed(request,"/api/content-transfers",{method:"POST",body:JSON.stringify({kind,name:file.name,size:file.size,metadata})});
   if(typeof created.id!=="string"||!created.id||!Number.isSafeInteger(created.chunk_size)||created.chunk_size<=0||created.chunk_size>64*1024*1024||created.offset!==0)throw new Error("Invalid upload session response");
-  session={id:created.id,chunkSize:created.chunk_size};byFile.set(key,session);
+  session={id:created.id,chunkSize:created.chunk_size};byFile.set(key,session);sessionIndex.set(session.id,{map:byFile,key});
  }
  const endpoint="/api/content-transfers/"+encodeURIComponent(session.id);
  const current=session;
- const complete=(value:any)=>{const result=validResult(value,current,file.size);byFile.delete(key);onProgress?.(100);return result};
+ if(activeTransfers.has(current.id))throw new Error("This upload is already active");
+ activeTransfers.add(current.id);
+ const complete=(value:any)=>{const result=validResult(value,current,file.size);forgetUploadSession(current.id);onProgress?.(100);return result};
  async function status(){
   const state=await timed(request,endpoint);
   if(state.size!==file.size||!validOffset(state.offset,file.size,current.chunkSize))throw new Error("Unexpected server upload offset");
@@ -72,5 +78,5 @@ export async function uploadResumable(request:Request,kind:string,file:File,onPr
   // Preserve the same-file session in this tab. Do not delete a server-side
   // transfer on an ambiguous network failure or start a duplicate catalog row.
   throw new Error(message+". Retry with the same selected file and unchanged metadata to resume. If the session expired, verify the catalog before reselecting the file.");
- }
+ }finally{activeTransfers.delete(current.id)}
 }
