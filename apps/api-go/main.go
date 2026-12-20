@@ -65,6 +65,7 @@ func main() {
 		protected.Get("/api/auth/me", app.me)
 		protected.Get("/api/auth/profile", app.getProfile)
 		protected.Put("/api/auth/profile", app.saveProfile)
+		protected.Get("/api/content-transfers", app.listPendingUploads)
 		protected.Post("/api/content-transfers", app.startContentTransfer)
 		protected.Get("/api/content-transfers/{id}", app.contentTransferStatus)
 		protected.Put("/api/content-transfers/{id}", app.appendContentTransfer)
