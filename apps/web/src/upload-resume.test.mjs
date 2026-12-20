@@ -93,3 +93,18 @@ test("final verification rejects bytes uploaded by a concurrent client",async()=
  await assert.rejects(resumeVerifiedUpload(request,"race",file),/does not match staged bytes/);
  assert.equal(finished,false);
 });
+
+test("replacement sessions are scoped to their catalog target",async()=>{
+ resetUploadSessions();
+ const file=new File(["abcd"],"image.iso"),targets=[];
+ let offset=0,id="";
+ const request=async(path,init={})=>{
+  if(path==="/api/content-transfers"){const body=JSON.parse(init.body);targets.push(body.target_id);id="replacement-"+targets.length;offset=0;return {id,chunk_size:4,offset}}
+  if(init.method==="PUT"){offset=4;return {offset}}
+  if(path.endsWith("/finish"))return {id,path:"/stored/"+id,size:4,checksum:"a".repeat(64)};
+  return {offset,size:4};
+ };
+ await uploadResumable(request,"iso",file,undefined,{},"target-a");
+ await uploadResumable(request,"iso",file,undefined,{},"target-b");
+ assert.deepEqual(targets,["target-a","target-b"]);
+});
