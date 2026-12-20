@@ -2,7 +2,7 @@ import { FormEvent, useEffect, useRef, useState } from "react";
 import { Boxes, Building2, Computer, HardDrive, LayoutDashboard, Package, Rocket, Settings, ShieldCheck, Plus, Trash2, RefreshCw, Play, CheckCircle2, XCircle, Loader2, Network, Database, ClipboardList, KeyRound, Search, Bell, HelpCircle, Sun, Moon, Monitor, Disc3, Copy, ListChecks, Wrench, BarChart3, UserCog, Apple, LogOut, Activity, Server } from "lucide-react";
 
 import { Topology } from "./Topology";
-import { uploadResumable, resetUploadSessions, forgetUploadSession, isUploadActive } from "./upload-resume";
+import { uploadResumable, resetUploadSessions, forgetUploadSession, isUploadActive, resumeVerifiedUpload } from "./upload-resume";
 import "./topology.css";
 
 const API = import.meta.env.VITE_API_URL ?? "";
@@ -118,7 +118,7 @@ export function App(){
    <main>
     <header className="pageHeader"><div><h1>{active}</h1><p>{active==="Dashboard"?"Manage and deploy systems across your environment.":"ReForge deployment management"}</p></div><button className="secondary" onClick={()=>refresh(true)}><RefreshCw size={15}/> Refresh</button></header>
     {syncError&&<div className="alert error">Unable to refresh server data: {syncError}</div>}{error&&<Alert kind="error" text={error} close={()=>setError("")}/>} {notice&&<Alert kind="success" text={notice} close={()=>setNotice("")}/>}
-    {!canOpen(active,session)?<section className="panel"><h3>Access restricted</h3><p>Your administrator has not granted permission to this area.</p></section>:loading?<div className="loading"><Loader2 className="spin"/> Loading ReForge...</div>:<div className="stack">{page}{pendingKind&&(session?.role==="admin"||session?.permissions[pendingKind.permission])&&<PendingUploads key={pendingKind.kind} kind={pendingKind.kind}/>}</div>}
+    {!canOpen(active,session)?<section className="panel"><h3>Access restricted</h3><p>Your administrator has not granted permission to this area.</p></section>:loading?<div className="loading"><Loader2 className="spin"/> Loading ReForge...</div>:<div className="stack">{page}{pendingKind&&(session?.role==="admin"||session?.permissions[pendingKind.permission])&&<PendingUploads key={pendingKind.kind} kind={pendingKind.kind} changed={()=>refresh(true)}/>}</div>}
    </main>
   </div>
  </div>
@@ -448,8 +448,10 @@ function ProfilePage(p:{session:SessionUser}){
 }
 type PendingUploadRow={id:string;name:string;kind:string;size:number;offset:number|null;state:"busy"|"paused"|"ready"|"unavailable";last_modified?:string};
 function uploadBytes(n:number){return n>=1024**3?(n/1024**3).toFixed(2)+" GiB":n>=1024**2?(n/1024**2).toFixed(1)+" MiB":n>=1024?(n/1024).toFixed(1)+" KiB":n+" B"}
-function PendingUploads({kind}:{kind:string}){
+function PendingUploads({kind,changed}:{kind:string;changed:()=>void}){
  const [rows,setRows]=useState<PendingUploadRow[]>([]),[loading,setLoading]=useState(true),[error,setError]=useState(""),[busy,setBusy]=useState<string|null>(null),[revision,setRevision]=useState(0);
+ const [phase,setPhase]=useState(""),[progress,setProgress]=useState(0);
+ const fileInput=useRef<HTMLInputElement>(null), resumeTarget=useRef<PendingUploadRow|null>(null);
  useEffect(()=>{
   const controller=new AbortController();let timer:number|undefined;
   async function load(){
@@ -459,6 +461,16 @@ function PendingUploads({kind}:{kind:string}){
   }
   void load();return ()=>{controller.abort();window.clearTimeout(timer)};
  },[kind,revision]);
+ async function resumeFile(file:File,row:PendingUploadRow){
+  if(busy||row.state==="busy"||row.state==="unavailable"||isUploadActive(row.id))return;
+  if(file.name!==row.name||file.size!==row.size){setError("Choose the original file with the same name and size.");return}
+  setBusy(row.id);setPhase("Verifying staged bytes");setProgress(0);setError("");
+  try{
+   await resumeVerifiedUpload(req,row.id,file,setProgress,setPhase);
+   setRows(current=>current.filter(r=>r.id!==row.id));setRevision(n=>n+1);changed()
+  }catch(e:any){setError(e.message)}finally{setBusy(null);setPhase("")}
+ }
+ function chooseFile(row:PendingUploadRow){resumeTarget.current=row;fileInput.current?.click()}
  async function cancel(row:PendingUploadRow){
   if(busy||row.state==="busy"||isUploadActive(row.id))return;
   if(!confirm("Discard staged data for "+row.name+"? This does not delete a published catalog item."))return;
@@ -466,9 +478,11 @@ function PendingUploads({kind}:{kind:string}){
   try{await req("/api/content-transfers/"+encodeURIComponent(row.id),{method:"DELETE"});forgetUploadSession(row.id);setRows(current=>current.filter(r=>r.id!==row.id));setRevision(n=>n+1)}
   catch(e:any){setError(e.message)}finally{setBusy(null)}
  }
- return <section className="panel"><div className="sectionHead"><div><h3>Pending uploads</h3><p>Staged files awaiting more data or catalog finalization. Abandoned sessions expire after seven days.</p></div><button className="secondary" disabled={loading||!!busy} onClick={()=>setRevision(n=>n+1)}><RefreshCw size={15}/> Refresh</button></div>
+ return <section className="panel"><div className="sectionHead"><div><h3>Pending uploads</h3><p>Resume with the original file or discard abandoned staging data.</p></div><button className="secondary" disabled={loading||!!busy} onClick={()=>setRevision(n=>n+1)}><RefreshCw size={15}/> Refresh</button></div>
+ <input ref={fileInput} type="file" hidden onChange={e=>{const file=e.target.files?.[0],row=resumeTarget.current;e.target.value="";resumeTarget.current=null;if(file&&row)void resumeFile(file,row)}}/>
  {error&&<div className="alert error" role="alert">{error}</div>}
- {loading?<p>Loading pending uploads…</p>:<table><thead><tr><th>File</th><th>Received</th><th>Status</th><th>Last update</th><th></th></tr></thead><tbody>{rows.map(row=><tr key={row.id}><td><b>{row.name}</b></td><td>{row.offset===null?"—":uploadBytes(row.offset)} / {uploadBytes(row.size)}{row.offset!==null&&<small className="block">{Math.min(100,Math.floor(row.offset/row.size*100))}% staged</small>}</td><td>{row.state==="ready"?"Awaiting finalization":row.state==="busy"?"Server busy":row.state==="paused"?"Staged / idle":"Storage unavailable"}</td><td>{row.last_modified?new Date(row.last_modified).toLocaleString():"—"}</td><td><button className="secondary" disabled={!!busy||row.state==="busy"||isUploadActive(row.id)} onClick={()=>cancel(row)}><Trash2 size={15}/> Discard</button></td></tr>)}{!rows.length&&<tr><td colSpan={5}>No pending uploads.</td></tr>}</tbody></table>}</section>
+ {phase&&<div className="uploadStatus" role="status"><div><span>{phase}</span><b>{progress}%</b></div><progress className="uploadNative" max={100} value={progress}/></div>}
+ {loading?<p>Loading pending uploads…</p>:<table><thead><tr><th>File</th><th>Received</th><th>Status</th><th>Last update</th><th></th></tr></thead><tbody>{rows.map(row=><tr key={row.id}><td><b>{row.name}</b></td><td>{row.offset===null?"—":uploadBytes(row.offset)} / {uploadBytes(row.size)}{row.offset!==null&&<small className="block">{Math.min(100,Math.floor(row.offset/row.size*100))}% staged</small>}</td><td>{row.state==="ready"?"Awaiting finalization":row.state==="busy"?"Server busy":row.state==="paused"?"Staged / idle":"Storage unavailable"}</td><td>{row.last_modified?new Date(row.last_modified).toLocaleString():"—"}</td><td><div className="toolbar"><button className="secondary" disabled={!!busy||row.state==="busy"||row.state==="unavailable"||isUploadActive(row.id)} onClick={()=>chooseFile(row)}>Resume</button><button className="secondary" disabled={!!busy||row.state==="busy"||isUploadActive(row.id)} onClick={()=>cancel(row)}><Trash2 size={15}/> Discard</button></div></td></tr>)}{!rows.length&&<tr><td colSpan={5}>No pending uploads.</td></tr>}</tbody></table>}</section>
 }
 
 function UploadProgress(p:{value:number;label:string}){return <div className="uploadStatus wide"><div><span>{p.label}</span><b>{p.value===100?"Finalizing on server…":p.value+"%"}</b></div><progress className="uploadNative" max={100} value={p.value}/></div>}
