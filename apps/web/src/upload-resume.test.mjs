@@ -1,6 +1,6 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
-import {uploadResumable,resetUploadSessions} from "./upload-resume.ts";
+import {uploadResumable,resetUploadSessions,forgetUploadSession,isUploadActive} from "./upload-resume.ts";
 
 test("same file retries preserve acknowledged bytes and recover lost finish response",async()=>{
  resetUploadSessions();
@@ -37,4 +37,20 @@ test("ambiguous accepted chunk is reconciled without retransmission",async()=>{
  };
  assert.deepEqual(await uploadResumable(request,"iso",file,undefined,{}),receipt);
  assert.equal(writes,1);
+});
+
+test("discarding an idle transfer allows the same file to start a fresh session",async()=>{
+ resetUploadSessions();
+ const file=new File(["abcd"],"image.iso");let created=0,block=true;
+ const request=async(path,init={})=>{
+  if(path==="/api/content-transfers"){created++;return {id:"transfer-"+created,chunk_size:4,offset:0}}
+  if(init.method==="PUT"){assert.equal(isUploadActive("transfer-"+created),true);if(block)throw new Error("offline");return {offset:4}}
+  if(path.endsWith("/finish"))return {id:"transfer-"+created,path:"/stored/image.iso",size:4,checksum:"a".repeat(64)};
+  return {size:4,offset:0}
+ };
+ await assert.rejects(uploadResumable(request,"iso",file,undefined,{}));
+ assert.equal(isUploadActive("transfer-1"),false);
+ forgetUploadSession("transfer-1");block=false;
+ const result=await uploadResumable(request,"iso",file,undefined,{});
+ assert.equal(result.id,"transfer-2");assert.equal(created,2);
 });
