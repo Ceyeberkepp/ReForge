@@ -1,6 +1,6 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
-import {uploadResumable,resetUploadSessions,forgetUploadSession,isUploadActive} from "./upload-resume.ts";
+import {uploadResumable,resetUploadSessions,forgetUploadSession,isUploadActive,resumeVerifiedUpload} from "./upload-resume.ts";
 
 test("same file retries preserve acknowledged bytes and recover lost finish response",async()=>{
  resetUploadSessions();
@@ -53,4 +53,43 @@ test("discarding an idle transfer allows the same file to start a fresh session"
  forgetUploadSession("transfer-1");block=false;
  const result=await uploadResumable(request,"iso",file,undefined,{});
  assert.equal(result.id,"transfer-2");assert.equal(created,2);
+});
+
+const sha=async(text)=>Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(text))),b=>b.toString(16).padStart(2,"0")).join("");
+test("reselected file verifies staged prefix and entire upload before finish",async()=>{
+ resetUploadSessions();
+ const file=new File(["abcdefgh"],"image.iso");let offset=4,verified=0,finished=false;
+ const receipt={id:"existing",path:"/stored/image.iso",size:8,checksum:"a".repeat(64)};
+ const first=await sha("abcd"),last=await sha("efgh");
+ const request=async(path,init={})=>{
+  if(path.endsWith("/prefix")){verified++;return {id:"existing",name:"image.iso",size:8,offset,chunk_size:4,digests:offset===4?[first]:[first,last]}}
+  if(init.method==="PUT"){assert.equal(Number(init.headers["Upload-Offset"]),4);offset=8;return {offset}}
+  if(path.endsWith("/finish")){assert.equal(verified,2);finished=true;return receipt}
+  return {offset,size:8};
+ };
+ assert.deepEqual(await resumeVerifiedUpload(request,"existing",file),receipt);
+ assert.equal(finished,true);
+});
+test("reselected same-name wrong bytes fail before upload",async()=>{
+ const file=new File(["xxxxefgh"],"image.iso");
+ const first=await sha("abcd");
+ let writes=0;
+ const request=async(path,init={})=>{
+  if(init.method==="PUT")writes++;
+  return {id:"existing",name:"image.iso",size:8,offset:4,chunk_size:4,digests:[first]};
+ };
+ await assert.rejects(resumeVerifiedUpload(request,"existing",file),/does not match staged bytes/);
+ assert.equal(writes,0);
+});
+test("final verification rejects bytes uploaded by a concurrent client",async()=>{
+ const file=new File(["abcdefgh"],"image.iso");let offset=4,finished=false;
+ const first=await sha("abcd"),wrong=await sha("xxxx");
+ const request=async(path,init={})=>{
+  if(path.endsWith("/prefix"))return {id:"race",name:"image.iso",size:8,offset,chunk_size:4,digests:offset===4?[first]:[first,wrong]};
+  if(init.method==="PUT"){offset=8;throw new Error("chunk response lost")}
+  if(path.endsWith("/finish")){finished=true;throw new Error("must not finalize")}
+  return {offset,size:8};
+ };
+ await assert.rejects(resumeVerifiedUpload(request,"race",file),/does not match staged bytes/);
+ assert.equal(finished,false);
 });
