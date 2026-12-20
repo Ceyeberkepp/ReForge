@@ -28,11 +28,42 @@ export async function uploadResumable(request:Request,kind:string,file:File,onPr
   if(typeof created.id!=="string"||!created.id||!Number.isSafeInteger(created.chunk_size)||created.chunk_size<=0||created.chunk_size>64*1024*1024||created.offset!==0)throw new Error("Invalid upload session response");
   session={id:created.id,chunkSize:created.chunk_size};byFile.set(key,session);sessionIndex.set(session.id,{map:byFile,key});
  }
+ return runTransfer(request,session,file,onProgress);
+}
+type Prefix={id:string;name:string;size:number;offset:number;chunk_size:number;digests:string[]};
+async function verifyFilePrefix(file:File,id:string,prefix:Prefix,expectedOffset?:number){
+ if(!prefix||prefix.id!==id||prefix.name!==file.name||prefix.size!==file.size||!Number.isSafeInteger(prefix.chunk_size)||prefix.chunk_size<=0||prefix.chunk_size>64*1024*1024||!validOffset(prefix.offset,file.size,prefix.chunk_size)||(expectedOffset!==undefined&&prefix.offset!==expectedOffset)||!Array.isArray(prefix.digests)||prefix.digests.length!==Math.ceil(prefix.offset/prefix.chunk_size))throw new Error("Selected file or server offset does not match the staged transfer");
+ if(!globalThis.crypto?.subtle)throw new Error("Secure browser cryptography is required to verify a reselected file");
+ for(let i=0;i<prefix.digests.length;i++){
+  const end=Math.min(prefix.offset,(i+1)*prefix.chunk_size);
+  const bytes=await file.slice(i*prefix.chunk_size,end).arrayBuffer();
+  const hash=await crypto.subtle.digest("SHA-256",bytes);
+  const actual=Array.from(new Uint8Array(hash),b=>b.toString(16).padStart(2,"0")).join("");
+  if(actual!==prefix.digests[i])throw new Error("Selected file does not match staged bytes; choose the original file or discard this transfer");
+ }
+}
+export async function resumeVerifiedUpload(request:Request,id:string,file:File,onProgress?: (n:number)=>void,onPhase?: (s:string)=>void){
+ if(isUploadActive(id))throw new Error("This upload is already active");
+ const endpoint="/api/content-transfers/"+encodeURIComponent(id)+"/prefix";
+ onPhase?.("Verifying staged bytes");
+ const prefix=await timed(request,endpoint,{},1800000) as Prefix;
+ await verifyFilePrefix(file,id,prefix);
+ onPhase?.("Uploading remaining bytes");
+ return runTransfer(request,{id,chunkSize:prefix.chunk_size},file,onProgress,{offset:prefix.offset,verifyComplete:async()=>{
+  onPhase?.("Verifying complete file before finalization");
+  const full=await timed(request,endpoint,{},1800000) as Prefix;
+  if(full.chunk_size!==prefix.chunk_size)throw new Error("Upload chunk size changed");
+  await verifyFilePrefix(file,id,full,file.size);
+  onPhase?.("Finalizing on server");
+ }});
+}
+async function runTransfer(request:Request,session:Session,file:File,onProgress:((n:number)=>void)|undefined,verified?:{offset:number;verifyComplete:()=>Promise<void>}){
  const endpoint="/api/content-transfers/"+encodeURIComponent(session.id);
  const current=session;
  if(activeTransfers.has(current.id))throw new Error("This upload is already active");
  activeTransfers.add(current.id);
- const complete=(value:any)=>{const result=validResult(value,current,file.size);forgetUploadSession(current.id);onProgress?.(100);return result};
+ let fullVerified=!verified;
+ const complete=(value:any)=>{if(!fullVerified)throw new Error("Transfer completed elsewhere before file verification; refresh the catalog");const result=validResult(value,current,file.size);forgetUploadSession(current.id);onProgress?.(100);return result};
  async function status(){
   const state=await timed(request,endpoint);
   if(state.size!==file.size||!validOffset(state.offset,file.size,current.chunkSize))throw new Error("Unexpected server upload offset");
@@ -41,6 +72,7 @@ export async function uploadResumable(request:Request,kind:string,file:File,onPr
  try{
   let state=await status();
   if(state.completed)return complete(state.result);
+  if(verified&&state.offset!==verified.offset)throw new Error("Server offset changed during verification; retry from Pending uploads");
   let offset=state.offset as number;
   onProgress?.(Math.min(99,Math.floor(offset/file.size*100)));
   while(offset<file.size){
@@ -61,6 +93,7 @@ export async function uploadResumable(request:Request,kind:string,file:File,onPr
    if(failure)throw failure;
    onProgress?.(Math.min(99,Math.floor(offset/file.size*100)));
   }
+  if(verified){await verified.verifyComplete();fullVerified=true}
   // All bytes are staged, but catalog publication is not yet verified.
   onProgress?.(99);
   let failure:unknown;
@@ -77,6 +110,6 @@ export async function uploadResumable(request:Request,kind:string,file:File,onPr
   const message=e instanceof Error?e.message:String(e);
   // Preserve the same-file session in this tab. Do not delete a server-side
   // transfer on an ambiguous network failure or start a duplicate catalog row.
-  throw new Error(message+". Retry with the same selected file and unchanged metadata to resume. If the session expired, verify the catalog before reselecting the file.");
+  throw new Error(message+(verified?". Retry from Pending uploads with the original file.":". Retry with the same selected file and unchanged metadata to resume. If the session expired, verify the catalog before reselecting the file."));
  }finally{activeTransfers.delete(current.id)}
 }
