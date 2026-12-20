@@ -14,6 +14,7 @@ type pendingUpload struct{
  ID string `json:"id"`
  Name string `json:"name"`
  Kind string `json:"kind"`
+ TargetID string `json:"target_id,omitempty"`
  Size int64 `json:"size"`
  Offset *int64 `json:"offset"`
  State string `json:"state"`
@@ -28,7 +29,7 @@ func inspectPendingUpload(root,id,owner,kind string)*pendingUpload{
  var t contentTransfer
  raw,err:=os.ReadFile(filepath.Join(dir,"metadata"))
  if err!=nil||json.Unmarshal(raw,&t)!=nil||t.Owner!=owner||t.Kind!=kind||t.Size<=0||t.Size>maxUploadBytes{return nil}
- row:=&pendingUpload{ID:id,Name:t.Name,Kind:t.Kind,Size:t.Size,State:"busy"}
+ row:=&pendingUpload{ID:id,Name:t.Name,Kind:t.Kind,TargetID:t.TargetID,Size:t.Size,State:"busy"}
  lock:=transferMutex(id)
  if !lock.TryLock(){return row}
  defer lock.Unlock()
