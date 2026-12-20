@@ -2,7 +2,7 @@ import { FormEvent, useEffect, useRef, useState } from "react";
 import { Boxes, Building2, Computer, HardDrive, LayoutDashboard, Package, Rocket, Settings, ShieldCheck, Plus, Trash2, RefreshCw, Play, CheckCircle2, XCircle, Loader2, Network, Database, ClipboardList, KeyRound, Search, Bell, HelpCircle, Sun, Moon, Monitor, Disc3, Copy, ListChecks, Wrench, BarChart3, UserCog, Apple, LogOut, Activity, Server } from "lucide-react";
 
 import { Topology } from "./Topology";
-import { uploadResumable, resetUploadSessions } from "./upload-resume";
+import { uploadResumable, resetUploadSessions, forgetUploadSession, isUploadActive } from "./upload-resume";
 import "./topology.css";
 
 const API = import.meta.env.VITE_API_URL ?? "";
@@ -71,6 +71,8 @@ export function App(){
  useEffect(()=>{void establishSession()},[]);
  useEffect(()=>{if(!auth||!session)return;void refresh();const t=setInterval(()=>refresh(true),4000);return()=>clearInterval(t)},[auth,session]);
  useEffect(()=>{localStorage.setItem("reforge-theme",theme);document.documentElement.dataset.theme=theme},[theme]);
+ const transferKinds:Record<string,{kind:string;permission:string}>={"Gold Images":{kind:"gold",permission:"images.write"},"ISO Library":{kind:"iso",permission:"isos.write"},"Drivers":{kind:"driver",permission:"drivers.write"},"Applications":{kind:"software",permission:"software.write"}};
+ const pendingKind=transferKinds[active];
  let page:any=<Dashboard stats={stats} jobs={jobs} hosts={hosts} images={images} go={setActive} allowed={page=>canOpen(page,session)} canDeploy={!!session?.permissions["deployments.create"]} username={session?.username||""} syncError={syncError} lastSync={lastSync}/>;
  if(active==="Gold Images")page=<Images items={images} changed={refresh} err={setError} note={setNotice}/>;
  if(active==="Applications")page=<Software items={software} changed={refresh} err={setError} note={setNotice}/>;
@@ -116,7 +118,7 @@ export function App(){
    <main>
     <header className="pageHeader"><div><h1>{active}</h1><p>{active==="Dashboard"?"Manage and deploy systems across your environment.":"ReForge deployment management"}</p></div><button className="secondary" onClick={()=>refresh(true)}><RefreshCw size={15}/> Refresh</button></header>
     {syncError&&<div className="alert error">Unable to refresh server data: {syncError}</div>}{error&&<Alert kind="error" text={error} close={()=>setError("")}/>} {notice&&<Alert kind="success" text={notice} close={()=>setNotice("")}/>}
-    {!canOpen(active,session)?<section className="panel"><h3>Access restricted</h3><p>Your administrator has not granted permission to this area.</p></section>:loading?<div className="loading"><Loader2 className="spin"/> Loading ReForge...</div>:page}
+    {!canOpen(active,session)?<section className="panel"><h3>Access restricted</h3><p>Your administrator has not granted permission to this area.</p></section>:loading?<div className="loading"><Loader2 className="spin"/> Loading ReForge...</div>:<div className="stack">{page}{pendingKind&&(session?.role==="admin"||session?.permissions[pendingKind.permission])&&<PendingUploads key={pendingKind.kind} kind={pendingKind.kind}/>}</div>}
    </main>
   </div>
  </div>
@@ -444,6 +446,31 @@ function ProfilePage(p:{session:SessionUser}){
  <div className="profileGrid"><section className="panel"><h3>Personal information</h3><p>Update your account display information.</p><form className="formGrid formWrap" onSubmit={save}><F l="Username" wide><input readOnly value={p.session.username}/></F><F l="Display name" wide><input maxLength={120} value={name} onChange={e=>setName(e.target.value)}/></F><F l="Email address" wide><input type="email" maxLength={254} value={email} onChange={e=>setEmail(e.target.value)}/></F><button className="primary" disabled={busy||!profile}>Save profile</button></form></section>
  <section className="panel"><h3>Change password</h3><p>Use at least 12 characters.</p><form className="formGrid formWrap" onSubmit={password}><F l="Current password" wide><input required type="password" autoComplete="current-password" value={current} onChange={e=>setCurrent(e.target.value)}/></F><F l="New password" wide><input required minLength={12} maxLength={1024} type="password" autoComplete="new-password" value={next} onChange={e=>setNext(e.target.value)}/></F><F l="Confirm new password" wide><input required minLength={12} type="password" autoComplete="new-password" value={confirmation} onChange={e=>setConfirmation(e.target.value)}/></F><button className="primary" disabled={busy}><KeyRound size={16}/> Update password</button></form></section></div><MFASettings/></div>
 }
+type PendingUploadRow={id:string;name:string;kind:string;size:number;offset:number|null;state:"busy"|"paused"|"ready"|"unavailable";last_modified?:string};
+function uploadBytes(n:number){return n>=1024**3?(n/1024**3).toFixed(2)+" GiB":n>=1024**2?(n/1024**2).toFixed(1)+" MiB":n>=1024?(n/1024).toFixed(1)+" KiB":n+" B"}
+function PendingUploads({kind}:{kind:string}){
+ const [rows,setRows]=useState<PendingUploadRow[]>([]),[loading,setLoading]=useState(true),[error,setError]=useState(""),[busy,setBusy]=useState<string|null>(null),[revision,setRevision]=useState(0);
+ useEffect(()=>{
+  const controller=new AbortController();let timer:number|undefined;
+  async function load(){
+   try{const data=await req("/api/content-transfers?kind="+encodeURIComponent(kind),{signal:controller.signal});if(!controller.signal.aborted){setRows(Array.isArray(data)?data:[]);setError("")}}
+   catch(e:any){if(!controller.signal.aborted)setError(e.message)}
+   finally{if(!controller.signal.aborted){setLoading(false);timer=window.setTimeout(load,15000)}}
+  }
+  void load();return ()=>{controller.abort();window.clearTimeout(timer)};
+ },[kind,revision]);
+ async function cancel(row:PendingUploadRow){
+  if(busy||row.state==="busy"||isUploadActive(row.id))return;
+  if(!confirm("Discard staged data for "+row.name+"? This does not delete a published catalog item."))return;
+  setBusy(row.id);setError("");
+  try{await req("/api/content-transfers/"+encodeURIComponent(row.id),{method:"DELETE"});forgetUploadSession(row.id);setRows(current=>current.filter(r=>r.id!==row.id));setRevision(n=>n+1)}
+  catch(e:any){setError(e.message)}finally{setBusy(null)}
+ }
+ return <section className="panel"><div className="sectionHead"><div><h3>Pending uploads</h3><p>Staged files awaiting more data or catalog finalization. Abandoned sessions expire after seven days.</p></div><button className="secondary" disabled={loading||!!busy} onClick={()=>setRevision(n=>n+1)}><RefreshCw size={15}/> Refresh</button></div>
+ {error&&<div className="alert error" role="alert">{error}</div>}
+ {loading?<p>Loading pending uploads…</p>:<table><thead><tr><th>File</th><th>Received</th><th>Status</th><th>Last update</th><th></th></tr></thead><tbody>{rows.map(row=><tr key={row.id}><td><b>{row.name}</b></td><td>{row.offset===null?"—":uploadBytes(row.offset)} / {uploadBytes(row.size)}{row.offset!==null&&<small className="block">{Math.min(100,Math.floor(row.offset/row.size*100))}% staged</small>}</td><td>{row.state==="ready"?"Awaiting finalization":row.state==="busy"?"Server busy":row.state==="paused"?"Staged / idle":"Storage unavailable"}</td><td>{row.last_modified?new Date(row.last_modified).toLocaleString():"—"}</td><td><button className="secondary" disabled={!!busy||row.state==="busy"||isUploadActive(row.id)} onClick={()=>cancel(row)}><Trash2 size={15}/> Discard</button></td></tr>)}{!rows.length&&<tr><td colSpan={5}>No pending uploads.</td></tr>}</tbody></table>}</section>
+}
+
 function UploadProgress(p:{value:number;label:string}){return <div className="uploadStatus wide"><div><span>{p.label}</span><b>{p.value===100?"Finalizing on server…":p.value+"%"}</b></div><progress className="uploadNative" max={100} value={p.value}/></div>}
 
 function ModulePage(p:{icon:any;title:string;description:string;action:string;bullets:string[]}){
