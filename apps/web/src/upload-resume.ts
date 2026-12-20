@@ -31,7 +31,7 @@ export async function uploadResumable(request:Request,kind:string,file:File,onPr
  return runTransfer(request,session,file,onProgress);
 }
 type Prefix={id:string;name:string;size:number;offset:number;chunk_size:number;digests:string[]};
-async function verifyFilePrefix(file:File,id:string,prefix:Prefix,expectedOffset?:number){
+async function verifyFilePrefix(file:File,id:string,prefix:Prefix,expectedOffset?:number,onProgress?: (n:number)=>void){
  if(!prefix||prefix.id!==id||prefix.name!==file.name||prefix.size!==file.size||!Number.isSafeInteger(prefix.chunk_size)||prefix.chunk_size<=0||prefix.chunk_size>64*1024*1024||!validOffset(prefix.offset,file.size,prefix.chunk_size)||(expectedOffset!==undefined&&prefix.offset!==expectedOffset)||!Array.isArray(prefix.digests)||prefix.digests.length!==Math.ceil(prefix.offset/prefix.chunk_size))throw new Error("Selected file or server offset does not match the staged transfer");
  if(!globalThis.crypto?.subtle)throw new Error("Secure browser cryptography is required to verify a reselected file");
  for(let i=0;i<prefix.digests.length;i++){
@@ -40,20 +40,23 @@ async function verifyFilePrefix(file:File,id:string,prefix:Prefix,expectedOffset
   const hash=await crypto.subtle.digest("SHA-256",bytes);
   const actual=Array.from(new Uint8Array(hash),b=>b.toString(16).padStart(2,"0")).join("");
   if(actual!==prefix.digests[i])throw new Error("Selected file does not match staged bytes; choose the original file or discard this transfer");
+  onProgress?.(Math.floor((i+1)/prefix.digests.length*100));
  }
 }
 export async function resumeVerifiedUpload(request:Request,id:string,file:File,onProgress?: (n:number)=>void,onPhase?: (s:string)=>void){
  if(isUploadActive(id))throw new Error("This upload is already active");
  const endpoint="/api/content-transfers/"+encodeURIComponent(id)+"/prefix";
- onPhase?.("Verifying staged bytes");
+ onPhase?.("Reading staged hashes from server");
  const prefix=await timed(request,endpoint,{},1800000) as Prefix;
- await verifyFilePrefix(file,id,prefix);
+ onPhase?.("Comparing selected file to staged bytes");
+ await verifyFilePrefix(file,id,prefix,undefined,onProgress);
  onPhase?.("Uploading remaining bytes");
  return runTransfer(request,{id,chunkSize:prefix.chunk_size},file,onProgress,{offset:prefix.offset,verifyComplete:async()=>{
-  onPhase?.("Verifying complete file before finalization");
+  onPhase?.("Reading complete file hashes from server");
   const full=await timed(request,endpoint,{},1800000) as Prefix;
   if(full.chunk_size!==prefix.chunk_size)throw new Error("Upload chunk size changed");
-  await verifyFilePrefix(file,id,full,file.size);
+  onPhase?.("Comparing complete file before finalization");
+  await verifyFilePrefix(file,id,full,file.size,onProgress);
   onPhase?.("Finalizing on server");
  }});
 }
