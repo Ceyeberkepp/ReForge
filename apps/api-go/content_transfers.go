@@ -41,6 +41,9 @@ type contentTransfer struct {
  Name string
  Size int64
  Metadata json.RawMessage
+ TargetID string `json:"target_id,omitempty"`
+ PreviousPath string `json:"previous_path,omitempty"`
+ PreviousChecksum string `json:"previous_checksum,omitempty"`
 }
 
 func transferError(w http.ResponseWriter, status int, detail string) {
@@ -55,6 +58,14 @@ func (a *App) startContentTransfer(w http.ResponseWriter,r *http.Request) {
  }
  if !a.requireAdminPermission(w,r,uploadPermission(t.Kind)){return}
  u:=a.currentUser(r);if u==nil{transferError(w,401,"authentication required");return};t.Owner=u.ID
+ // Snapshot fields are server-owned, never accepted from a client.
+ t.PreviousPath="";t.PreviousChecksum=""
+ if t.TargetID!=""{
+  if !canonicalTransferID(t.TargetID){transferError(w,400,"invalid replacement target");return}
+  var err error
+  t.PreviousPath,t.PreviousChecksum,err=a.replacementSource(t.Kind,t.TargetID)
+  if err!=nil{transferError(w,404,"replacement target not found");return}
+ }
  transferCreationLock.Lock();defer transferCreationLock.Unlock()
  root:=a.transferRoot()
  if err:=os.MkdirAll(root,0700);err!=nil{uploadStorageError(w,err);return}
@@ -226,14 +237,23 @@ func (a *App) finishContentTransfer(w http.ResponseWriter,r *http.Request){
  info,err:=f.Stat();if err!=nil{uploadStorageError(w,err);return}
  if !info.Mode().IsRegular(){transferError(w,409,"staged image is not a regular file");return}
  if info.Size()!=t.Size{transferError(w,409,"transfer is not complete");return}
- row,id,ok:=prepareUploadCatalog(w,t.Kind,t.Metadata);if !ok{return}
- // Use the session UUID as the catalog primary key so a retry cannot create a second record.
- id=filepath.Base(dir)
- switch v:=row.(type){
- case *GoldImage: v.ID=id
- case *ISOImage: v.ID=id
- case *DriverPack: v.ID=id
- case *SoftwarePackage: v.ID=id
+ // A new catalog record uses the transfer ID; a replacement preserves its
+ // existing record ID but uses a transfer-specific immutable file name.
+ id:=filepath.Base(dir)
+ catalogID:=id
+ var row any
+ if t.TargetID!=""{
+  if !canonicalTransferID(t.TargetID){transferError(w,400,"invalid replacement target");return}
+  catalogID=t.TargetID
+ }else{
+  var ok bool
+  row,_,ok=prepareUploadCatalog(w,t.Kind,t.Metadata);if !ok{return}
+  switch v:=row.(type){
+  case *GoldImage: v.ID=id
+  case *ISOImage: v.ID=id
+  case *DriverPack: v.ID=id
+  case *SoftwarePackage: v.ID=id
+  }
  }
  if err:=a.ensureContentRoot();err!=nil{uploadStorageError(w,err);return}
  hash:=sha256.New()
@@ -245,7 +265,9 @@ func (a *App) finishContentTransfer(w http.ResponseWriter,r *http.Request){
  // Link the verified staged inode instead of copying the entire image.
  // Keep staging until catalog publication succeeds, including ambiguous DB errors.
  // The transfer UUID is stable even when catalog preparation generates a new ID.
- path:=filepath.Join(a.cfg.ContentRoot,t.Kind,id+"-transfer-"+sanitizeUploadName(t.Name))
+ fileID:=id
+ if t.TargetID!=""{fileID=catalogID+"-"+id}
+ path:=filepath.Join(a.cfg.ContentRoot,t.Kind,fileID+"-transfer-"+sanitizeUploadName(t.Name))
  if err:=linkTransferImage(filepath.Join(dir,"data"),path);err!=nil{uploadStorageError(w,err);return}
  // Persist the new directory entry before publishing a catalog reference.
  // A successful link alone does not guarantee survival of a power loss.
@@ -258,7 +280,7 @@ func (a *App) finishContentTransfer(w http.ResponseWriter,r *http.Request){
  if err!=nil{uploadStorageError(w,err);return}
  sum:=hex.EncodeToString(hash.Sum(nil))
  response:=&transferResponse{header:make(http.Header)}
- a.publishUploadCatalog(response,r,t.Kind,id,row,path,sum,n)
+ if t.TargetID!=""{a.publishReplacement(response,r,t,id,path,sum,n)}else{a.publishUploadCatalog(response,r,t.Kind,id,row,path,sum,n)}
  if response.status==201{
   receipt:=transferReceipt{ID:id,Path:path,Checksum:sum,Size:n}
   if err:=saveTransferReceipt(dir,receipt);err!=nil{uploadStorageError(w,err);return}
