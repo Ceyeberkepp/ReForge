@@ -108,31 +108,38 @@ func (a *App) storeUploadPart(w http.ResponseWriter,r *http.Request,kind,id stri
 	return finalPath,hex.EncodeToString(hash.Sum(nil)),n,true
 }
 
+// The legacy multipart endpoints remain compatible with existing clients,
+// but share the resumable protocol's stale-reference guard.
+func (a *App) replaceMultipart(w http.ResponseWriter,r *http.Request,kind,key,auditKind string){
+ if !a.requireAdminPermission(w,r,uploadPermission(kind)){return}
+ id:=chi.URLParam(r,"id")
+ previousPath,previousChecksum,err:=a.replacementSource(kind,id)
+ if err!=nil{writeJSON(w,404,map[string]string{"detail":"catalog record not found"});return}
+ path,sum,size,ok:=a.streamUpload(w,r,kind,id)
+ if !ok{return}
+ result,err:=a.updateReplacement(kind,id,previousPath,previousChecksum,path,sum)
+ if err!=nil{writeJSON(w,500,map[string]string{"detail":"invalid catalog replacement"});return}
+ if result.Error!=nil||result.RowsAffected!=1{
+  // Do not remove bytes when the outcome of a database commit is uncertain.
+  if !a.uploadCatalogMatches(kind,id,path,sum){
+   writeJSON(w,409,map[string]string{"detail":"catalog file changed or replacement could not be committed; reload the current record"});return
+  }
+ }else{
+  a.audit(r,"upload",auditKind,id,true,fmt.Sprintf("%d bytes sha256=%s",size,sum))
+ }
+ model,_,_,err:=replacementUpdate(kind,path,sum)
+ if err!=nil||a.db.First(model,"id = ?",id).Error!=nil{
+  writeJSON(w,409,map[string]string{"detail":"catalog record unavailable; reload the current record"});return
+ }
+ writeJSON(w,200,map[string]any{"path":path,"checksum":sum,"size":size,key:model})
+}
+
 func (a *App) uploadGoldImage(w http.ResponseWriter,r *http.Request){
-	id:=chi.URLParam(r,"id")
-	var row GoldImage
-	if a.db.First(&row,"id = ?",id).Error!=nil{writeJSON(w,404,map[string]string{"detail":"gold image not found"});return}
-	path,sum,size,ok:=a.streamUpload(w,r,"gold",id);if !ok{return}
-	// Generalization attestation belongs to the previous bytes, not a replacement.
-	result:=a.db.Model(&GoldImage{}).Where("id = ?",id).Updates(map[string]any{
-		"image_path":path,"checksum":sum,"sysprep_ready":false,
-	})
-	if result.Error!=nil{writeJSON(w,500,map[string]string{"detail":"image metadata update failed"});return}
-	if result.RowsAffected!=1{_ = os.Remove(path);writeJSON(w,409,map[string]string{"detail":"image metadata update failed"});return}
-	if a.db.First(&row,"id = ?",id).Error!=nil{writeJSON(w,409,map[string]string{"detail":"image metadata unavailable"});return}
-	a.audit(r,"upload","gold-image",id,true,fmt.Sprintf("%d bytes",size))
-	writeJSON(w,200,map[string]any{"path":path,"checksum":sum,"size":size,"image":row})
+ a.replaceMultipart(w,r,"gold","image","gold-image")
 }
 
 func (a *App) uploadISO(w http.ResponseWriter,r *http.Request){
-	id:=chi.URLParam(r,"id")
-	var row ISOImage
-	if a.db.First(&row,"id = ?",id).Error!=nil{writeJSON(w,404,map[string]string{"detail":"ISO not found"});return}
-	path,sum,size,ok:=a.streamUpload(w,r,"iso",id);if !ok{return}
-	row.SourcePath=path;row.Checksum=sum
-	if a.db.Save(&row).Error!=nil{writeJSON(w,500,map[string]string{"detail":"metadata update failed"});return}
-	a.audit(r,"upload","iso",id,true,fmt.Sprintf("%d bytes",size))
-	writeJSON(w,200,map[string]any{"path":path,"checksum":sum,"size":size,"iso":row})
+ a.replaceMultipart(w,r,"iso","iso","iso")
 }
 
 func (a *App) listDrivers(w http.ResponseWriter,r *http.Request){var rows []DriverPack;if err:=a.db.Order("vendor,model,name").Find(&rows).Error;err!=nil{writeJSON(w,503,map[string]string{"detail":"driver catalog unavailable"});return};for i:=range rows{rows[i].FileStatus=contentFileState(rows[i].PackagePath)};writeJSON(w,200,rows)}
@@ -152,23 +159,11 @@ func (a *App) deleteDriver(w http.ResponseWriter,r *http.Request){
 	a.audit(r,"delete","driver-pack",id,err==nil,"");if err!=nil{writeJSON(w,400,map[string]string{"detail":"delete failed"});return};w.WriteHeader(204)
 }
 func (a *App) uploadDriver(w http.ResponseWriter,r *http.Request){
-	id:=chi.URLParam(r,"id");var row DriverPack
-	if a.db.First(&row,"id = ?",id).Error!=nil{writeJSON(w,404,map[string]string{"detail":"driver pack not found"});return}
-	path,sum,size,ok:=a.streamUpload(w,r,"driver",id);if !ok{return}
-	row.PackagePath=path;row.Checksum=sum
-	if a.db.Save(&row).Error!=nil{writeJSON(w,500,map[string]string{"detail":"metadata update failed"});return}
-	a.audit(r,"upload","driver-pack",id,true,fmt.Sprintf("%d bytes",size))
-	writeJSON(w,200,map[string]any{"path":path,"checksum":sum,"size":size,"driver":row})
+ a.replaceMultipart(w,r,"driver","driver","driver-pack")
 }
 
 func (a *App) uploadSoftware(w http.ResponseWriter,r *http.Request){
-	id:=chi.URLParam(r,"id");var row SoftwarePackage
-	if a.db.First(&row,"id = ?",id).Error!=nil{writeJSON(w,404,map[string]string{"detail":"software package not found"});return}
-	path,sum,size,ok:=a.streamUpload(w,r,"software",id);if !ok{return}
-	row.InstallerPath=path
-	if a.db.Save(&row).Error!=nil{writeJSON(w,500,map[string]string{"detail":"metadata update failed"});return}
-	a.audit(r,"upload","software",id,true,fmt.Sprintf("%d bytes sha256=%s",size,sum))
-	writeJSON(w,200,map[string]any{"path":path,"checksum":sum,"size":size,"software":row})
+ a.replaceMultipart(w,r,"software","software","software")
 }
 
 func uploadStorageError(w http.ResponseWriter, err error) {

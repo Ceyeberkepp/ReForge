@@ -32,13 +32,20 @@ func replacementUpdate(kind,path,sum string)(model any,column string,values map[
  }
 }
 
+// Both upload protocols must compare the original file reference and update
+// only file fields. Never use Save here: it can overwrite concurrent edits
+// or insert a catalog row after deletion.
+func (a *App) updateReplacement(kind,id,previousPath,previousChecksum,path,sum string)(*gorm.DB,error){
+ model,column,values,err:=replacementUpdate(kind,path,sum)
+ if err!=nil{return nil,err}
+ query:=a.db.Model(model).Where("id = ? AND COALESCE("+column+", '') = ?",id,previousPath)
+ if kind!="software"{query=query.Where("COALESCE(checksum, '') = ?",previousChecksum)}
+ return query.Updates(values),nil
+}
+
 func (a *App) publishReplacement(w http.ResponseWriter,r *http.Request,t contentTransfer,transferID,path,sum string,size int64){
- model,column,values,err:=replacementUpdate(t.Kind,path,sum)
+ result,err:=a.updateReplacement(t.Kind,t.TargetID,t.PreviousPath,t.PreviousChecksum,path,sum)
  if err!=nil{transferError(w,400,"invalid replacement kind");return}
- var result *gorm.DB
- query:=a.db.Model(model).Where("id = ? AND COALESCE("+column+", '') = ?",t.TargetID,t.PreviousPath)
- if t.Kind!="software"{query=query.Where("COALESCE(checksum, '') = ?",t.PreviousChecksum)}
- result=query.Updates(values)
  if result.Error!=nil||result.RowsAffected!=1{
   // Recovery from an ambiguous commit is permitted only when the target
   // already points to this exact transfer's immutable file.
