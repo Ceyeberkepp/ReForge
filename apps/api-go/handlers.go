@@ -534,13 +534,24 @@ func (a *App) listDeployments(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, out)
 }
 
+// Match the batch endpoint's request size and identifier limits before
+// looking up a host or image; a trailing JSON value is not a valid request.
+func decodeSingleDeployment(w http.ResponseWriter,r *http.Request)(DeploymentDTO,bool){
+ var input DeploymentDTO
+ decoder:=json.NewDecoder(http.MaxBytesReader(w,r.Body,65536))
+ if decoder.Decode(&input)!=nil||decoder.Decode(new(any))!=io.EOF||
+  validateBatchHosts([]string{input.HostID})!=nil||
+  strings.TrimSpace(input.ImageID)==""||len(input.ImageID)>80||input.ImageID!=strings.TrimSpace(input.ImageID){
+  writeJSON(w,400,map[string]string{"detail":"invalid deployment request; host and image IDs are required"})
+  return input,false
+ }
+ return input,true
+}
+
 func (a *App) createDeployment(w http.ResponseWriter, r *http.Request) {
 	if !a.requireAdminPermission(w, r, "deployments.create") { return }
-	var input DeploymentDTO
-	if json.NewDecoder(r.Body).Decode(&input) != nil || input.HostID == "" || input.ImageID == "" {
-		writeJSON(w, 400, map[string]string{"detail": "host and image are required"})
-		return
-	}
+	input,ok:=decodeSingleDeployment(w,r)
+	if !ok{return}
 	var host Host
 	var image GoldImage
 	if a.db.First(&host, "id = ?", input.HostID).Error != nil || a.db.First(&image, "id = ?", input.ImageID).Error != nil {
