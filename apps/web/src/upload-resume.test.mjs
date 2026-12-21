@@ -108,3 +108,38 @@ test("replacement sessions are scoped to their catalog target",async()=>{
  await uploadResumable(request,"iso",file,undefined,{},"target-b");
  assert.deepEqual(targets,["target-a","target-b"]);
 });
+
+test("simultaneous same-file starts create only one transfer",async()=>{
+ resetUploadSessions();
+ const file=new File(["abcd"],"image.iso");
+ let release,created=0,offset=0;
+ const gate=new Promise(resolve=>{release=resolve});
+ const request=async(path,init={})=>{
+  if(path==="/api/content-transfers"){created++;await gate;return {id:"concurrent",chunk_size:4,offset:0}}
+  if(init.method==="PUT"){offset=4;return {offset}}
+  if(path.endsWith("/finish"))return {id:"concurrent",path:"/stored/image.iso",size:4,checksum:"a".repeat(64)};
+  return {offset,size:4};
+ };
+ const first=uploadResumable(request,"iso",file,undefined,{name:"test"});
+ try{
+  await assert.rejects(uploadResumable(request,"iso",file,undefined,{name:"test"}),/already being created/);
+  assert.equal(created,1);
+ }finally{release()}
+ await first;
+ assert.equal(created,1);
+});
+
+test("prefix verification reserves a transfer and releases it on failure",async()=>{
+ const file=new File(["abcd"],"image.iso");
+ let release,reads=0;
+ const gate=new Promise(resolve=>{release=resolve});
+ const request=async()=>{reads++;await gate;throw new Error("offline")};
+ const first=resumeVerifiedUpload(request,"verification-race",file);
+ try{
+  assert.equal(isUploadActive("verification-race"),true);
+  await assert.rejects(resumeVerifiedUpload(request,"verification-race",file),/already active/);
+  assert.equal(reads,1);
+ }finally{release()}
+ await assert.rejects(first,/offline/);
+ assert.equal(isUploadActive("verification-race"),false);
+});

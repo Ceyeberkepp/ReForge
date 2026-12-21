@@ -3,9 +3,10 @@ type Session = {id:string;chunkSize:number};
 let sessions = new WeakMap<File,Map<string,Session>>();
 const sessionIndex=new Map<string,{map:Map<string,Session>;key:string}>();
 const activeTransfers=new Set<string>();
+let creatingSessions=new WeakMap<File,Set<string>>();
 export function isUploadActive(id:string){return activeTransfers.has(id)}
 export function forgetUploadSession(id:string){const entry=sessionIndex.get(id);if(entry?.map.get(entry.key)?.id===id)entry.map.delete(entry.key);sessionIndex.delete(id)}
-export function resetUploadSessions(){sessions=new WeakMap();sessionIndex.clear()}
+export function resetUploadSessions(){sessions=new WeakMap();creatingSessions=new WeakMap();sessionIndex.clear()}
 
 function validResult(result:any,session:Session,size:number){
  if(!result||result.id!==session.id||typeof result.path!=="string"||!result.path||result.size!==size||typeof result.checksum!=="string"||!/^[a-f0-9]{64}$/i.test(result.checksum))throw new Error("Catalog finalization did not return a valid stored file");
@@ -24,9 +25,16 @@ export async function uploadResumable(request:Request,kind:string,file:File,onPr
  sessions.set(file,byFile);
  let session=byFile.get(key);
  if(!session){
-  const created=await timed(request,"/api/content-transfers",{method:"POST",body:JSON.stringify({kind,name:file.name,size:file.size,metadata,target_id:targetId||undefined})});
-  if(typeof created.id!=="string"||!created.id||!Number.isSafeInteger(created.chunk_size)||created.chunk_size<=0||created.chunk_size>64*1024*1024||created.offset!==0)throw new Error("Invalid upload session response");
-  session={id:created.id,chunkSize:created.chunk_size};byFile.set(key,session);sessionIndex.set(session.id,{map:byFile,key});
+  const creating=creatingSessions.get(file)||new Set<string>();
+  creatingSessions.set(file,creating);
+  if(creating.has(key))throw new Error("This upload session is already being created");
+  creating.add(key);
+  try{
+    const created=await timed(request,"/api/content-transfers",{method:"POST",body:JSON.stringify({kind,name:file.name,size:file.size,metadata,target_id:targetId||undefined})});
+    if(typeof created.id!=="string"||!created.id||!Number.isSafeInteger(created.chunk_size)||created.chunk_size<=0||created.chunk_size>64*1024*1024||created.offset!==0)throw new Error("Invalid upload session response");
+    session={id:created.id,chunkSize:created.chunk_size};byFile.set(key,session);sessionIndex.set(session.id,{map:byFile,key});
+  }finally{creating.delete(key)}
+
  }
  return runTransfer(request,session,file,onProgress);
 }
@@ -45,25 +53,29 @@ async function verifyFilePrefix(file:File,id:string,prefix:Prefix,expectedOffset
 }
 export async function resumeVerifiedUpload(request:Request,id:string,file:File,onProgress?: (n:number)=>void,onPhase?: (s:string)=>void){
  if(isUploadActive(id))throw new Error("This upload is already active");
- const endpoint="/api/content-transfers/"+encodeURIComponent(id)+"/prefix";
- onPhase?.("Reading staged hashes from server");
- const prefix=await timed(request,endpoint,{},1800000) as Prefix;
- onPhase?.("Comparing selected file to staged bytes");
- await verifyFilePrefix(file,id,prefix,undefined,onProgress);
- onPhase?.("Uploading remaining bytes");
- return runTransfer(request,{id,chunkSize:prefix.chunk_size},file,onProgress,{offset:prefix.offset,verifyComplete:async()=>{
-  onPhase?.("Reading complete file hashes from server");
-  const full=await timed(request,endpoint,{},1800000) as Prefix;
-  if(full.chunk_size!==prefix.chunk_size)throw new Error("Upload chunk size changed");
-  onPhase?.("Comparing complete file before finalization");
-  await verifyFilePrefix(file,id,full,file.size,onProgress);
-  onPhase?.("Finalizing on server");
- }});
+ activeTransfers.add(id);
+ try{
+  const endpoint="/api/content-transfers/"+encodeURIComponent(id)+"/prefix";
+  onPhase?.("Reading staged hashes from server");
+  const prefix=await timed(request,endpoint,{},1800000) as Prefix;
+  onPhase?.("Comparing selected file to staged bytes");
+  await verifyFilePrefix(file,id,prefix,undefined,onProgress);
+  onPhase?.("Uploading remaining bytes");
+  return await runTransfer(request,{id,chunkSize:prefix.chunk_size},file,onProgress,{offset:prefix.offset,verifyComplete:async()=>{
+   onPhase?.("Reading complete file hashes from server");
+   const full=await timed(request,endpoint,{},1800000) as Prefix;
+   if(full.chunk_size!==prefix.chunk_size)throw new Error("Upload chunk size changed");
+   onPhase?.("Comparing complete file before finalization");
+   await verifyFilePrefix(file,id,full,file.size,onProgress);
+   onPhase?.("Finalizing on server");
+  }},true);
+ }finally{activeTransfers.delete(id)}
+
 }
-async function runTransfer(request:Request,session:Session,file:File,onProgress:((n:number)=>void)|undefined,verified?:{offset:number;verifyComplete:()=>Promise<void>}){
+async function runTransfer(request:Request,session:Session,file:File,onProgress:((n:number)=>void)|undefined,verified?:{offset:number;verifyComplete:()=>Promise<void>},reserved=false){
  const endpoint="/api/content-transfers/"+encodeURIComponent(session.id);
  const current=session;
- if(activeTransfers.has(current.id))throw new Error("This upload is already active");
+ if(!reserved&&activeTransfers.has(current.id))throw new Error("This upload is already active");
  activeTransfers.add(current.id);
  let fullVerified=!verified;
  const complete=(value:any)=>{if(!fullVerified)throw new Error("Transfer completed elsewhere before file verification; refresh the catalog");const result=validResult(value,current,file.size);forgetUploadSession(current.id);onProgress?.(100);return result};
@@ -114,5 +126,5 @@ async function runTransfer(request:Request,session:Session,file:File,onProgress:
   // Preserve the same-file session in this tab. Do not delete a server-side
   // transfer on an ambiguous network failure or start a duplicate catalog row.
   throw new Error(message+(verified?". Retry from Pending uploads with the original file.":". Retry with the same selected file and unchanged metadata to resume. If the session expired, verify the catalog before reselecting the file."));
- }finally{activeTransfers.delete(current.id)}
+ }finally{if(!reserved)activeTransfers.delete(current.id)}
 }
