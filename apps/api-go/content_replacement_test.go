@@ -33,7 +33,7 @@ func TestReplacementQueryGuardsOriginalReference(t *testing.T){
    if err!=nil{t.Fatal(err)}
    if result.Error!=nil{t.Fatal(result.Error)}
    sql:=result.Statement.SQL.String()
-   if !strings.HasPrefix(sql,"UPDATE ")||!strings.Contains(sql,"WHERE id = ")||!strings.Contains(sql,"COALESCE("+tc.column+", '') = "){
+   if !strings.HasPrefix(sql,"UPDATE ")||!(strings.Contains(sql,"WHERE id = ")||strings.Contains(sql,"WHERE (id = "))||!strings.Contains(sql,"COALESCE("+tc.column+", '') = "){
     t.Fatalf("missing conditional update: %s",sql)
    }
    if strings.Contains(sql,"COALESCE(checksum, '') = ")!=(tc.kind!="software"){
