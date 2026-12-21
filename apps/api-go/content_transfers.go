@@ -65,6 +65,10 @@ func (a *App) startContentTransfer(w http.ResponseWriter,r *http.Request) {
   var err error
   t.PreviousPath,t.PreviousChecksum,err=a.replacementSource(t.Kind,t.TargetID)
   if err!=nil{transferError(w,404,"replacement target not found");return}
+ }else{
+  // Reject invalid new-catalog metadata before allocating staging or receiving bytes.
+  // Replacements use existing catalog metadata and deliberately accept an empty object.
+  if _,_,ok:=prepareUploadCatalog(w,t.Kind,t.Metadata);!ok{return}
  }
  transferCreationLock.Lock();defer transferCreationLock.Unlock()
  root:=a.transferRoot()
