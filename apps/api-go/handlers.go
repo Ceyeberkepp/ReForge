@@ -159,16 +159,25 @@ func (a *App) saveImage(w http.ResponseWriter, r *http.Request) {
 		}
 	} else {
 		row.ID = id
-		if a.db.Model(&GoldImage{}).Where("id = ?", id).Updates(map[string]any{
-			"name": row.Name, "os_name": row.OSName, "os_version": row.OSVersion,
-			"architecture": row.Architecture, "image_version": row.ImageVersion,
-			"image_path": row.ImagePath, "sysprep_ready": row.SysprepReady,
-			"checksum": row.Checksum, "notes": row.Notes,
-		}).Error != nil {
-			writeJSON(w, 400, map[string]string{"detail": "image could not be saved"})
-			return
+		// A metadata edit (including Sysprep attestation) is valid only for
+		// the exact file reference shown to the operator. File changes must
+		// use a replacement upload rather than silently restoring old bytes.
+		result:=a.updateGoldMetadata(row)
+		if result.Error!=nil{
+			writeJSON(w,400,map[string]string{"detail":"image could not be saved"});return
 		}
-		a.db.First(&row, "id = ?", id)
+		var current GoldImage
+		if a.db.First(&current,"id = ?",id).Error!=nil{
+			writeJSON(w,404,map[string]string{"detail":"image no longer exists; reload the catalog"});return
+		}
+		// Some database engines report zero affected rows for a no-op.
+		// Only acknowledge a zero-row update if every requested field and
+		// the exact original reference still match the current record.
+		if current.ImagePath!=row.ImagePath||current.Checksum!=row.Checksum||
+			(result.RowsAffected!=1&&!sameGoldMetadata(current,row)){
+			writeJSON(w,409,map[string]string{"detail":"image file or metadata changed; reload the catalog before saving"});return
+		}
+		row=current
 	}
 	a.audit(r, "save", "image", row.ID, true, "")
 	writeJSON(w, 200, row)
