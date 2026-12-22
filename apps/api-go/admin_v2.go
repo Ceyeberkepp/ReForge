@@ -284,13 +284,13 @@ func (a *App) pxeSources(w http.ResponseWriter,r *http.Request){
 	case "iso":
 		var rows []ISOImage
 		a.db.Where("enabled = ?",true).Order("name").Find(&rows)
-		for _,x:=range rows{if contentFileState(x.SourcePath)!="stored"{continue};fmt.Fprintf(w,"item %s %s %s\n",x.ID,pxeMenuText(x.Name),pxeMenuText(x.Version));count++}
+		for _,x:=range rows{if !availablePXEISO(a.cfg.ContentRoot,x){continue};fmt.Fprintf(w,"item %s %s %s\n",x.ID,pxeMenuText(x.Name),pxeMenuText(x.Version));count++}
 	case "gold":
 		var rows []GoldImage
 		a.db.Order("name").Find(&rows)
 		for _,x:=range rows{
-			if validateFreshDeploymentImage(x)!=nil { continue }
-			if contentFileState(x.ImagePath)!="stored"{continue};fmt.Fprintf(w,"item %s %s v%s\n",x.ID,pxeMenuText(x.Name),pxeMenuText(x.ImageVersion));count++
+			if validateQueueImage(a.cfg.ContentRoot,x)!=nil { continue }
+			fmt.Fprintf(w,"item %s %s v%s\n",x.ID,pxeMenuText(x.Name),pxeMenuText(x.ImageVersion));count++
 		}
 	case "clone":
 		macRaw:=r.URL.Query().Get("mac")
@@ -341,9 +341,10 @@ func (a *App) pxeAction(w http.ResponseWriter,r *http.Request){
 		case "iso":
 			var row ISOImage
 			if a.db.First(&row,"id = ? AND enabled = ?",source,true).Error!=nil {w.WriteHeader(http.StatusNotFound);return}
+			if !availablePXEISO(a.cfg.ContentRoot,row){w.WriteHeader(http.StatusUnprocessableEntity);return}
 		case "gold":
 			var row GoldImage
-			if a.db.First(&row,"id = ?",source).Error!=nil || validateFreshDeploymentImage(row)!=nil {w.WriteHeader(http.StatusUnprocessableEntity);return}
+			if a.db.First(&row,"id = ?",source).Error!=nil || validateQueueImage(a.cfg.ContentRoot,row)!=nil {w.WriteHeader(http.StatusUnprocessableEntity);return}
 		case "clone":
 			var row CloneImage
 			if a.db.First(&row,"id = ? AND enabled = ?",source,true).Error!=nil {w.WriteHeader(http.StatusNotFound);return}
