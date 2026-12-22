@@ -1,7 +1,10 @@
 package main
 
 import (
+	"bytes"
 	"errors"
+	"log/slog"
+	"strings"
 	"testing"
 	"time"
 )
@@ -51,7 +54,7 @@ func TestDashboardInventoryDoesNotCacheErrors(t *testing.T) {
 
 func TestNovaEngineStatsReal(t *testing.T) {
 	stats := novaEngineStats()
-	if stats["version"] != "0.2.0" || stats["native"] != "go" {
+	if stats["version"] != "0.2.2" || stats["native"] != "go" {
 		t.Fatalf("unexpected engine stats: %v", stats)
 	}
 }
@@ -69,5 +72,18 @@ func BenchmarkDashboardInventoryCacheHit(b *testing.B) {
 		if _, err := dashboardInventory(now, load); err != nil {
 			b.Fatal(err)
 		}
+	}
+}
+
+func TestNovaLogRedactionScrubsSecrets(t *testing.T) {
+	var buf bytes.Buffer
+	logger := slog.New(slog.NewJSONHandler(&buf, novaLogHandlerOptions()))
+	logger.Error("enroll failed", "error", "POST https://host/api/agents/enroll token=supersecrettoken123 Authorization: Bearer abcdefghijklmnop", "host", "PC-01")
+	out := buf.String()
+	if strings.Contains(out, "supersecrettoken123") || strings.Contains(out, "abcdefghijklmnop") {
+		t.Fatalf("secret leaked into log line: %s", out)
+	}
+	if !strings.Contains(out, "PC-01") || !strings.Contains(out, "enroll failed") {
+		t.Fatalf("non-secret fields must survive redaction: %s", out)
 	}
 }

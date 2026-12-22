@@ -1,7 +1,7 @@
 package main
 
 // Nova Engine adapter — the single place ReForge's web/API tier touches the
-// shared Cyverax Nova core engine (@cyverax/nova-engine 0.2.0, native Go
+// shared Cyverax Nova core engine (@cyverax/nova-engine 0.2.2, native Go
 // mirror vendored under internal/nova; see internal/nova/VENDOR.md).
 // Nexus Workspace / NovaNexus is excluded from Nova Engine by the owner's
 // direction and does not integrate this package.
@@ -13,6 +13,11 @@ package main
 // deployment queue counts stay fresh on every request because operators
 // watch them move. The login throttle is deliberately NOT replaced: its
 // account-keyed lockout semantics are stricter than a token bucket.
+//
+// Third hot path adopted: Nova RedactSecrets on every structured log
+// line (slog ReplaceAttr in novaLogHandlerOptions, wired in main.go).
+// Error attributes routinely carry URLs, enrollment tokens, and driver
+// messages; secrets are scrubbed before they reach stdout/log shipping.
 //
 // Second hot path adopted: Nova RateLimiter as an additional per-source-IP
 // token bucket on the unauthenticated credential/token surfaces (login,
@@ -27,6 +32,7 @@ package main
 // legitimate fleets share NAT/proxy addresses there and must not be cut off.
 
 import (
+	"log/slog"
 	"net/http"
 	"strconv"
 	"time"
@@ -55,7 +61,10 @@ func dashboardInventory(now time.Time, load func() (map[string]any, error)) (map
 }
 
 // Per-source-IP token buckets for unauthenticated surfaces. Bounded at
-// 10,000 tracked IPs each (Nova limiter evicts least-recently-updated).
+// 10,000 tracked IPs each. Since engine 0.2.2 eviction is fail-closed:
+// only fully-refilled buckets may be evicted, so a fresh-IP flood cannot
+// reset a victim IP's spent quota; new IPs are denied until a bucket
+// fully refills.
 var (
 	// 20 burst, then 20/min sustained: far above human logins from one
 	// NAT/proxy, far below an Argon2 password-spraying rate.
@@ -111,6 +120,20 @@ func novaEngineStats() map[string]any {
 			"loginTrackedIPs":    loginIPLimiter.Size(),
 			"enrollTrackedIPs":   enrollIPLimiter.Size(),
 			"registerTrackedIPs": registerIPLimiter.Size(),
+		},
+	}
+}
+
+// novaLogHandlerOptions redacts secrets from every string log attribute
+// (including "error" values) via the Nova Engine redactor before the
+// JSON handler writes it. Non-string attributes pass through untouched.
+func novaLogHandlerOptions() *slog.HandlerOptions {
+	return &slog.HandlerOptions{
+		ReplaceAttr: func(_ []string, a slog.Attr) slog.Attr {
+			if a.Value.Kind() == slog.KindString {
+				a.Value = slog.StringValue(nova.RedactSecrets(a.Value.String()))
+			}
+			return a
 		},
 	}
 }
