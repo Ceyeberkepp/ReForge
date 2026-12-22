@@ -100,33 +100,40 @@ func (a *App) health(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, 200, map[string]any{
 		"status": "ok", "service": "reforge-api", "version": "0.3.0", "database": a.cfg.DBDriver,
+		"novaEngine": novaEngineStats(),
 	})
 }
 
 func (a *App) dashboard(w http.ResponseWriter, r *http.Request) {
-	result:=map[string]any{}
-	for key,model:=range map[string]any{
-		"images":&GoldImage{},"isos":&ISOImage{},"clones":&CloneImage{},"drivers":&DriverPack{},
-		"departments":&Department{},"software":&SoftwarePackage{},"hosts":&Host{},
-	}{
-		var n int64
-		if err:=a.db.Model(model).Count(&n).Error;err!=nil{writeJSON(w,503,map[string]string{"detail":"dashboard inventory unavailable"});return}
-		result[key]=n
-	}
+	// Inventory counts + gold-image health via the Nova Engine cache (5s TTL,
+	// see nova_adapter.go); deployment queue counts stay fresh per request.
+	result,err:=dashboardInventory(time.Now().UTC(),func() (map[string]any,error) {
+		inventory:=map[string]any{}
+		for key,model:=range map[string]any{
+			"images":&GoldImage{},"isos":&ISOImage{},"clones":&CloneImage{},"drivers":&DriverPack{},
+			"departments":&Department{},"software":&SoftwarePackage{},"hosts":&Host{},
+		}{
+			var n int64
+			if err:=a.db.Model(model).Count(&n).Error;err!=nil{return nil,err}
+			inventory[key]=n
+		}
+		var gold []GoldImage
+		if err:=a.db.Find(&gold).Error;err!=nil{return nil,err}
+		ready,missing:=0,0
+		for _,i:=range gold {
+			if contentFileState(i.ImagePath)!="stored" {missing++;continue}
+			if validateQueueImage(a.cfg.ContentRoot,i)==nil {ready++}
+		}
+		inventory["images_ready"]=ready
+		inventory["images_missing"]=missing
+		return inventory,nil
+	})
+	if err!=nil{writeJSON(w,503,map[string]string{"detail":"dashboard inventory unavailable"});return}
 	for _,status:=range []string{"queued","running","waiting","completed","succeeded","failed","canceled"}{
 		var n int64
 		if err:=a.db.Model(&DeploymentJob{}).Where("status = ?",status).Count(&n).Error;err!=nil{writeJSON(w,503,map[string]string{"detail":"deployment queue unavailable"});return}
 		result[status+"_deployments"]=n
 	}
-	var gold []GoldImage
-	if err:=a.db.Find(&gold).Error;err!=nil{writeJSON(w,503,map[string]string{"detail":"gold image health unavailable"});return}
-	ready,missing:=0,0
-	for _,i:=range gold {
-		if contentFileState(i.ImagePath)!="stored" {missing++;continue}
-		if validateQueueImage(a.cfg.ContentRoot,i)==nil {ready++}
-	}
-	result["images_ready"]=ready
-	result["images_missing"]=missing
 	writeJSON(w,200,result)
 }
 
