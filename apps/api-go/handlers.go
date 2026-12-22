@@ -587,9 +587,8 @@ func (a *App) createDeployment(w http.ResponseWriter, r *http.Request) {
 		DepartmentID: input.DepartmentID, OptionalSoftware: list(input.OptionalSoftware),
 		Status: "queued", Progress: 0, CurrentStep: "Queued", CreatedAt: time.Now().UTC(),
 	}
-	if a.db.Create(&row).Error != nil {
-		writeJSON(w, 400, map[string]string{"detail": "deployment could not be created"})
-		return
+	if err:=a.queueDeploymentJobs(r.Context(),[]DeploymentJob{row});err!=nil{
+		writeDeploymentQueueError(w,err);return
 	}
 	a.audit(r, "create", "deployment", row.ID, true, "")
 	writeJSON(w, 200, deploymentDTO(row))
@@ -624,15 +623,19 @@ func (a *App) deploymentAction(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	result := a.db.Model(&DeploymentJob{}).Where("id = ? AND status = ?", id, row.Status).
-		Updates(map[string]any{"status": status, "progress": progress, "current_step": step, "remote_image_hash": "", "remote_image_expires": nil})
-	if result.Error != nil {
-		writeJSON(w, 503, map[string]string{"detail": "deployment update failed"})
-		return
-	}
-	if result.RowsAffected != 1 {
-		writeJSON(w, 409, map[string]string{"detail": "deployment state changed; reload and retry"})
-		return
+	if action=="retry"{
+		if err:=a.retryQueuedDeployment(r.Context(),row,status,step,progress);err!=nil{
+			writeDeploymentQueueError(w,err);return
+		}
+	}else{
+		result := a.db.Model(&DeploymentJob{}).Where("id = ? AND status = ?", id, row.Status).
+			Updates(map[string]any{"status": status, "progress": progress, "current_step": step, "remote_image_hash": "", "remote_image_expires": nil})
+		if result.Error != nil {
+			writeJSON(w, 503, map[string]string{"detail": "deployment update failed"});return
+		}
+		if result.RowsAffected != 1 {
+			writeJSON(w, 409, map[string]string{"detail": "deployment state changed; reload and retry"});return
+		}
 	}
 	row.Status, row.CurrentStep, row.Progress = status, step, progress
 	a.audit(r, action, "deployment", id, true, "")
