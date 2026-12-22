@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"gorm.io/gorm"
 )
 
 const maxDeploymentBatch = 48
@@ -72,30 +71,8 @@ func (a *App) createDeploymentBatch(w http.ResponseWriter, r *http.Request) {
 			Status:"queued", CurrentStep:"Queued", CreatedAt:now,
 		})
 	}
-	var invalidTargets, activeTargets bool
-	err := a.db.Transaction(func(tx *gorm.DB) error {
-		var count int64
-		if err := tx.Model(&Host{}).Where("id IN ?", input.HostIDs).Count(&count).Error; err != nil { return err }
-		if count != int64(len(input.HostIDs)) {
-			invalidTargets = true
-			return fmt.Errorf("one or more selected hosts no longer exist")
-		}
-		if err := tx.Model(&DeploymentJob{}).Where("host_id IN ? AND status IN ?", input.HostIDs, []string{"queued","waiting","running"}).Count(&count).Error; err != nil { return err }
-		if count != 0 {
-			activeTargets = true
-			return fmt.Errorf("a selected host already has an active deployment")
-		}
-		return tx.Create(&rows).Error
-	})
-	if err != nil {
-		if invalidTargets {
-			writeJSON(w, 404, map[string]string{"detail":"one or more selected hosts no longer exist"})
-		} else if activeTargets {
-			writeJSON(w, 409, map[string]string{"detail":"a selected host already has an active deployment"})
-		} else {
-			writeJSON(w, 503, map[string]string{"detail":"batch could not be queued"})
-		}
-		return
+	if err:=a.queueDeploymentJobs(r.Context(),rows);err!=nil{
+		writeDeploymentQueueError(w,err);return
 	}
 	out := make([]DeploymentDTO, 0, len(rows))
 	for _, row := range rows {
