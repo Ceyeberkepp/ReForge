@@ -336,15 +336,18 @@ func (a *App) pxeAction(w http.ResponseWriter,r *http.Request){
 	}
 	if mac==""&&uuidRaw==""{w.WriteHeader(http.StatusBadRequest);return}
 	if !validPXEActionType(action,typ,source) { w.WriteHeader(http.StatusBadRequest);return }
+	approval:=""
 	if action=="install" {
 		switch typ {
 		case "iso":
 			var row ISOImage
 			if a.db.First(&row,"id = ? AND enabled = ?",source,true).Error!=nil {w.WriteHeader(http.StatusNotFound);return}
 			if !availablePXEISO(a.cfg.ContentRoot,row){w.WriteHeader(http.StatusUnprocessableEntity);return}
+			approval=pxeISOApproval(row)
 		case "gold":
 			var row GoldImage
 			if a.db.First(&row,"id = ?",source).Error!=nil || validateQueueImage(a.cfg.ContentRoot,row)!=nil {w.WriteHeader(http.StatusUnprocessableEntity);return}
+			approval=imageApproval(row)
 		case "clone":
 			var row CloneImage
 			if a.db.First(&row,"id = ? AND enabled = ?",source,true).Error!=nil {w.WriteHeader(http.StatusNotFound);return}
@@ -354,9 +357,10 @@ func (a *App) pxeAction(w http.ResponseWriter,r *http.Request){
 			if query.First(&host).Error!=nil || !cloneMatchesHost(row,host) {
 				w.WriteHeader(http.StatusForbidden);return
 			}
+			approval=pxeCloneApproval(row)
 		}
 	}
-	task:=PXETask{ID:uuid.NewString(),HostMAC:mac,HostUUID:uuidRaw,Action:action,SourceType:typ,SourceID:source,RequestedBy:u.Username,Status:"queued",CreatedAt:time.Now().UTC()}
+	task:=PXETask{ID:uuid.NewString(),HostMAC:mac,HostUUID:uuidRaw,Action:action,SourceType:typ,SourceID:source,SourceApproval:approval,RequestedBy:u.Username,Status:"queued",CreatedAt:time.Now().UTC()}
 	if a.db.Create(&task).Error!=nil{w.WriteHeader(http.StatusInternalServerError);return}
 	a.audit(r,"queue-"+action,"pxe-task",task.ID,true,typ)
 	var p PXEConfig
