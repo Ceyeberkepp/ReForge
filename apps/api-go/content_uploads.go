@@ -147,9 +147,16 @@ func (a *App) saveDriver(w http.ResponseWriter,r *http.Request){
 	if !a.requireAdminPermission(w,r,"drivers.write"){return}
 	var row DriverPack
 	if decodeJSON(r,&row)!=nil||strings.TrimSpace(row.Name)==""{writeJSON(w,400,map[string]string{"detail":"name is required"});return}
-	if id:=chi.URLParam(r,"id");id!=""{row.ID=id}else{row.ID=uuid.NewString();row.CreatedAt=time.Now().UTC()}
 	if row.Architecture==""{row.Architecture="x86_64"}
-	if a.db.Save(&row).Error!=nil{writeJSON(w,409,map[string]string{"detail":"driver pack could not be saved"});return}
+	if id:=chi.URLParam(r,"id");id!=""{
+		row.ID=id
+		current,err:=a.saveDriverMetadata(row)
+		if err!=nil{writeJSON(w,409,map[string]string{"detail":"driver file or catalog record changed; reload before saving"});return}
+		row=current
+	}else{
+		row.ID=uuid.NewString();row.CreatedAt=time.Now().UTC()
+		if a.db.Create(&row).Error!=nil{writeJSON(w,409,map[string]string{"detail":"driver pack could not be created"});return}
+	}
 	a.audit(r,"save","driver-pack",row.ID,true,"")
 	writeJSON(w,200,row)
 }
