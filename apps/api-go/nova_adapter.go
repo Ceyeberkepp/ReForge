@@ -13,8 +13,22 @@ package main
 // deployment queue counts stay fresh on every request because operators
 // watch them move. The login throttle is deliberately NOT replaced: its
 // account-keyed lockout semantics are stricter than a token bucket.
+//
+// Second hot path adopted: Nova RateLimiter as an additional per-source-IP
+// token bucket on the unauthenticated credential/token surfaces (login,
+// agent enrollment, host registration). The account lockout alone does not
+// stop password spraying across many usernames or Argon2 CPU exhaustion
+// from one source; the IP bucket caps that without weakening the lockout.
+// Keys are the TCP peer address only (clientIP), never X-Forwarded-For, so
+// a client cannot mint fresh buckets with a header. Behind a reverse proxy
+// all clients share the proxy's bucket: capacities are sized for that
+// (burst + sustained refill well above human/operator rates). Agent
+// check-in, worker polling and PXE boot are deliberately NOT limited:
+// legitimate fleets share NAT/proxy addresses there and must not be cut off.
 
 import (
+	"net/http"
+	"strconv"
 	"time"
 
 	"github.com/Ceyeberkepp/ReForge/apps/api-go/internal/nova"
@@ -40,6 +54,37 @@ func dashboardInventory(now time.Time, load func() (map[string]any, error)) (map
 	return fresh, nil
 }
 
+// Per-source-IP token buckets for unauthenticated surfaces. Bounded at
+// 10,000 tracked IPs each (Nova limiter evicts least-recently-updated).
+var (
+	// 20 burst, then 20/min sustained: far above human logins from one
+	// NAT/proxy, far below an Argon2 password-spraying rate.
+	loginIPLimiter = nova.NewRateLimiterWithMaxKeys(20, 20.0/60, 10000)
+	// Enrollment is a rare operator action: 10 burst, 10/min sustained.
+	enrollIPLimiter = nova.NewRateLimiterWithMaxKeys(10, 10.0/60, 10000)
+	// Host registration happens in imaging boot storms: 60 burst, 60/min
+	// sustained per source, still capping unauthenticated row creation.
+	registerIPLimiter = nova.NewRateLimiterWithMaxKeys(60, 1, 10000)
+)
+
+// allowUnauth consumes one token from limiter for the request's source IP.
+// On refusal it writes 429 with a real Retry-After (seconds, ceil, min 1;
+// the engine's estimate is conservative because it does not credit refill
+// elapsed since the bucket was last touched) and returns false.
+func allowUnauth(w http.ResponseWriter, r *http.Request, limiter *nova.RateLimiter, detail string) bool {
+	key := clientIP(r)
+	if limiter.Allow(key) {
+		return true
+	}
+	retrySec := (limiter.RetryAfterMs(key, 1) + 999) / 1000
+	if retrySec < 1 {
+		retrySec = 1
+	}
+	w.Header().Set("Retry-After", strconv.FormatInt(retrySec, 10))
+	writeJSON(w, http.StatusTooManyRequests, map[string]string{"detail": detail})
+	return false
+}
+
 func copyStringAny(in map[string]any) map[string]any {
 	out := make(map[string]any, len(in))
 	for k, v := range in {
@@ -61,6 +106,11 @@ func novaEngineStats() map[string]any {
 			"evictions": s.Evictions, "expirations": s.Expirations,
 			"size":  s.Size,
 			"ttlMs": dashboardInventoryTTL.Milliseconds(),
+		},
+		"rateLimiters": map[string]any{
+			"loginTrackedIPs":    loginIPLimiter.Size(),
+			"enrollTrackedIPs":   enrollIPLimiter.Size(),
+			"registerTrackedIPs": registerIPLimiter.Size(),
 		},
 	}
 }

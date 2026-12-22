@@ -18,9 +18,22 @@ integrate it. The React web UI (`apps/web`) is unchanged.
 - **Real stats**: `GET /health` includes `novaEngine` with the engine
   version and live cache counters (hits/misses/hitRate/evictions/
   expirations/size). No fabricated numbers.
+- **Per-source-IP rate limiting**: Nova `RateLimiter` token buckets guard
+  the unauthenticated surfaces — login (20 burst, 20/min sustained), agent
+  enrollment (10 burst, 10/min), host registration (60 burst, 60/min) —
+  keyed on the TCP peer address only, never `X-Forwarded-For`. Refusals are
+  429 with a real `Retry-After`. This caps password spraying across
+  usernames and Argon2 CPU exhaustion from one source, which the
+  per-account lockout alone cannot. Behind a reverse proxy all clients
+  share the proxy's bucket; capacities are sized above human/operator
+  rates for that case. `GET /health` reports tracked-IP counts per limiter.
 - **Deliberately not replaced**: the account-keyed login lockout
-  (`login_throttle.go`) is stricter than the engine token bucket, so it
-  stays. Engine adoption must be identical-or-stricter on security surfaces.
+  (`login_throttle.go`, 5 failures → 15-minute lockout, live-verified over
+  HTTP against PostgreSQL 2026-12-22) is stricter than the engine token
+  bucket, so it stays and now also returns `Retry-After`. Engine adoption
+  must be identical-or-stricter on security surfaces. Agent check-in,
+  worker polling and PXE boot are deliberately not IP-limited: legitimate
+  fleets share NAT/proxy addresses there.
 
 ## Verify
 

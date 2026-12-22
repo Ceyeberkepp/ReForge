@@ -30,8 +30,14 @@ func (a *App) login(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 400, map[string]string{"detail": "invalid request"})
 		return
 	}
-	if failedLogins.blocked(input.Username, time.Now().UTC()) {
+	if retry := failedLogins.retryAfter(input.Username, time.Now().UTC()); retry > 0 {
+		w.Header().Set("Retry-After", strconv.Itoa(int((retry+time.Second-1)/time.Second)))
 		writeJSON(w, http.StatusTooManyRequests, map[string]string{"detail": "too many login attempts; retry later"})
+		return
+	}
+	// Nova per-IP bucket on top of the account lockout: caps password
+	// spraying across usernames and Argon2 CPU use from one source.
+	if !allowUnauth(w, r, loginIPLimiter, "too many login attempts; retry later") {
 		return
 	}
 	var u User
@@ -401,7 +407,13 @@ func (a *App) registerHost(w http.ResponseWriter, r *http.Request) {
 		Model        string `json:"model"`
 		Hostname     string `json:"hostname"`
 	}
-	if json.NewDecoder(r.Body).Decode(&input) != nil {
+	if !allowUnauth(w, r, registerIPLimiter, "too many registration attempts; retry later") {
+		return
+	}
+	// Bound unauthenticated registration payloads like the other
+	// unauthenticated endpoints; imaging/register-host.sh sends a few
+	// short fields.
+	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 16384)).Decode(&input) != nil {
 		writeJSON(w, 400, map[string]string{"detail": "invalid request"})
 		return
 	}

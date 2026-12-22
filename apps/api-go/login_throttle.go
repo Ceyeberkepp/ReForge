@@ -55,3 +55,14 @@ func (l *loginFailures) clear(username string) {
  defer l.mu.Unlock()
  delete(l.entries, strings.ToLower(strings.TrimSpace(username)))
 }
+
+// retryAfter reports how long until the account lockout window ends, or 0
+// when the account is not currently blocked. Used for Retry-After.
+func (l *loginFailures) retryAfter(username string, now time.Time) time.Duration {
+ key := strings.ToLower(strings.TrimSpace(username))
+ l.mu.Lock()
+ defer l.mu.Unlock()
+ e, ok := l.entries[key]
+ if !ok || e.count < 5 || !now.Before(e.until) { return 0 }
+ return e.until.Sub(now)
+}

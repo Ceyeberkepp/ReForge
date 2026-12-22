@@ -17,6 +17,7 @@ import (
  "io"
  "net/http"
  "net/url"
+ "strconv"
  "strings"
  "time"
 
@@ -98,7 +99,7 @@ func (a *App) mfaInput(w http.ResponseWriter,r *http.Request)(*User,string,bool)
  w.Header().Set("Cache-Control","no-store")
  if u==nil||u.Disabled{writeJSON(w,401,map[string]string{"detail":"active account required"});return nil,"",false}
  if d.Decode(&input)!=nil||d.Decode(new(any))!=io.EOF||len(input.Password)>1024||len(input.Code)>64{writeJSON(w,400,map[string]string{"detail":"invalid MFA request"});return nil,"",false}
- if failedLogins.blocked(u.Username,time.Now().UTC()){writeJSON(w,429,map[string]string{"detail":"too many attempts"});return nil,"",false}
+ if retry:=failedLogins.retryAfter(u.Username,time.Now().UTC());retry>0{w.Header().Set("Retry-After",strconv.Itoa(int((retry+time.Second-1)/time.Second)));writeJSON(w,429,map[string]string{"detail":"too many attempts"});return nil,"",false}
  if !verifyPassword(u.PasswordHash,input.Password){failedLogins.fail(u.Username,time.Now().UTC());writeJSON(w,401,map[string]string{"detail":"current password rejected"});return nil,"",false}
  return u,input.Code,true
 }
