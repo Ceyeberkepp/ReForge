@@ -33,7 +33,7 @@ func main() {
 	app := &App{
 		db:  db,
 		cfg: cfg,
-		log: slog.New(slog.NewJSONHandler(os.Stdout, nil)),
+		log: slog.New(slog.NewJSONHandler(os.Stdout, novaLogHandlerOptions())),
 	}
 	if err := app.bootstrapAdmin(); err != nil {
 		panic(err)
