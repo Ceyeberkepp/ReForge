@@ -84,6 +84,7 @@ func (a *App) issueEndpointEnrollment(w http.ResponseWriter,r *http.Request){
 }
 func (a *App) enrollEndpoint(w http.ResponseWriter,r *http.Request){
  if !agentHTTPS(r){http.NotFound(w,r);return}
+ if !allowUnauth(w,r,enrollIPLimiter,"too many enrollment attempts; retry later"){return}
  var input struct{Token string `json:"token"`}
  if !agentInput(w,r,&input){return}
  if !validAgentToken(input.Token){writeJSON(w,401,map[string]string{"detail":"invalid enrollment"});return}
