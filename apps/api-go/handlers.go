@@ -276,12 +276,12 @@ func (a *App) saveSoftware(w http.ResponseWriter, r *http.Request) {
 	}
 	if id := chi.URLParam(r, "id"); id != "" {
 		row.ID = id
+		current,err:=a.saveSoftwareMetadata(row)
+		if err!=nil{writeJSON(w,409,map[string]string{"detail":"software file or catalog record changed; reload before saving"});return}
+		row=current
 	} else {
 		row.ID = uuid.NewString()
-	}
-	if a.db.Save(&row).Error != nil {
-		writeJSON(w, 409, map[string]string{"detail": "package could not be saved"})
-		return
+		if a.db.Create(&row).Error!=nil{writeJSON(w,409,map[string]string{"detail":"package could not be created"});return}
 	}
 	a.audit(r, "save", "software", row.ID, true, "")
 	writeJSON(w, 200, row)
