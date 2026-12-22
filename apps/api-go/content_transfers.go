@@ -180,8 +180,12 @@ func saveTransferReceipt(dir string,receipt transferReceipt)error{
 }
 
 func (a *App) contentTransferStatus(w http.ResponseWriter,r *http.Request){
- if !canonicalTransferID(chi.URLParam(r,"id")){transferError(w,404,"transfer not found");return}
- lock:=transferMutex(chi.URLParam(r,"id"));lock.Lock();defer lock.Unlock()
+ // Check ownership before revealing contention; a long hash or chunk must
+ // not leave competing requests waiting indefinitely on a shared stripe.
+ if _,_,ok:=a.openContentTransfer(w,r);!ok{return}
+ lock:=transferMutex(chi.URLParam(r,"id"))
+ if !lock.TryLock(){transferError(w,409,"transfer is busy; retry later");return}
+ defer lock.Unlock()
  t,dir,ok:=a.openContentTransfer(w,r);if !ok{return}
  if receipt,err:=readTransferReceipt(dir,t.Size);err!=nil{uploadStorageError(w,err);return}else if receipt!=nil{writeJSON(w,200,map[string]any{"offset":receipt.Size,"size":receipt.Size,"completed":true,"result":receipt});return}
  if err:=recoverPendingChunk(dir,t.Size);err!=nil{uploadStorageError(w,err);return}
@@ -190,8 +194,12 @@ func (a *App) contentTransferStatus(w http.ResponseWriter,r *http.Request){
  writeJSON(w,200,map[string]any{"offset":info.Size(),"size":t.Size})
 }
 func (a *App) appendContentTransfer(w http.ResponseWriter,r *http.Request){
- if !canonicalTransferID(chi.URLParam(r,"id")){transferError(w,404,"transfer not found");return}
- lock:=transferMutex(chi.URLParam(r,"id"));lock.Lock();defer lock.Unlock()
+ // Check ownership before revealing contention; a long hash or chunk must
+ // not leave competing requests waiting indefinitely on a shared stripe.
+ if _,_,ok:=a.openContentTransfer(w,r);!ok{return}
+ lock:=transferMutex(chi.URLParam(r,"id"))
+ if !lock.TryLock(){transferError(w,409,"transfer is busy; retry later");return}
+ defer lock.Unlock()
  t,dir,ok:=a.openContentTransfer(w,r);if !ok{return}
  if receipt,err:=readTransferReceipt(dir,t.Size);err!=nil{uploadStorageError(w,err);return}else if receipt!=nil{transferError(w,409,"transfer already completed");return}
  if err:=recoverPendingChunk(dir,t.Size);err!=nil{uploadStorageError(w,err);return}
@@ -232,8 +240,12 @@ func (w *transferResponse) Header()http.Header{return w.header}
 func (w *transferResponse) WriteHeader(s int){w.status=s}
 func (w *transferResponse) Write(b []byte)(int,error){if w.status==0{w.status=200};return w.body.Write(b)}
 func (a *App) finishContentTransfer(w http.ResponseWriter,r *http.Request){
- if !canonicalTransferID(chi.URLParam(r,"id")){transferError(w,404,"transfer not found");return}
- lock:=transferMutex(chi.URLParam(r,"id"));lock.Lock();defer lock.Unlock()
+ // Check ownership before revealing contention; a long hash or chunk must
+ // not leave competing requests waiting indefinitely on a shared stripe.
+ if _,_,ok:=a.openContentTransfer(w,r);!ok{return}
+ lock:=transferMutex(chi.URLParam(r,"id"))
+ if !lock.TryLock(){transferError(w,409,"transfer is busy; retry later");return}
+ defer lock.Unlock()
  t,dir,ok:=a.openContentTransfer(w,r);if !ok{return}
  if receipt,err:=readTransferReceipt(dir,t.Size);err!=nil{uploadStorageError(w,err);return}else if receipt!=nil{writeJSON(w,201,receipt);return}
  if err:=recoverPendingChunk(dir,t.Size);err!=nil{uploadStorageError(w,err);return}
