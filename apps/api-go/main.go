@@ -125,6 +125,8 @@ func main() {
 		protected.Post("/api/remote/deployments/{id}/grant", app.issueRemoteImageGrant)
 		protected.Delete("/api/remote/deployments/{id}/grant", app.revokeRemoteImageGrant)
 
+		protected.Get("/api/pxe/tasks", app.withPermission("deployments.read", app.listPXETasks))
+		protected.Post("/api/pxe/tasks/{id}/cancel", app.withPermission("deployments.control", app.cancelPXETask))
 		protected.Get("/api/pxe", app.withPermission("pxe.settings.read", app.getPXE))
 		protected.Put("/api/pxe", app.withPermission("pxe.settings.write", app.savePXE))
 		protected.Post("/api/pxe/assets/{kind}", app.withPermission("admin.branding", app.uploadBrandingAsset))

@@ -81,7 +81,7 @@ export function App(){
  if(active==="Departments")page=<Departments items={departments} images={images} software={software} changed={refresh} err={setError} note={setNotice}/>;
  if(active==="Hosts (PXE)")page=<Hosts agentAdmin={session?.role==="admin"} items={hosts} departments={departments} changed={refresh} err={setError} note={setNotice}/>;
  if(active==="Topology")page=<Topology hosts={hosts} departments={departments} canReadDepartments={!!session?.permissions["departments.read"]} syncError={syncError} lastSync={lastSync} refresh={()=>{void refresh(true)}}/>;
- if(active==="Deployments")page=<Deployments remoteAdmin={session?.role==="admin"} items={jobs} hosts={hosts} images={images} departments={departments} software={software} changed={refresh} err={setError} note={setNotice}/>;
+ if(active==="Deployments")page=<Deployments canControlPXE={session?.role==="admin"||!!session?.permissions["deployments.control"]} remoteAdmin={session?.role==="admin"} items={jobs} hosts={hosts} images={images} departments={departments} software={software} changed={refresh} err={setError} note={setNotice}/>;
  if(active==="Directory Services")page=<Directory value={directory} changed={refresh} err={setError} note={setNotice}/>;
  if(active==="PXE / Network")page=<PXE/>;
  if(active==="Audit Logs")page=<AuditPage/>;
@@ -208,6 +208,32 @@ function EndpointAgents({hosts,admin}:{hosts:Host[];admin:boolean}){
 }
 
 
+type PXEActivityTask={id:string;host_mac:string;host_uuid:string;action:string;source_type:string;source_id:string;requested_by:string;status:string;created_at:string};
+function PXEActivity({canControl}:{canControl:boolean}){
+ const [rows,setRows]=useState<PXEActivityTask[]|null>(null),[error,setError]=useState(""),[busy,setBusy]=useState<string|null>(null),[revision,setRevision]=useState(0);
+ useEffect(()=>{
+  const controller=new AbortController();let active=true,inFlight=false;
+  async function load(){
+   if(inFlight)return;inFlight=true;
+   try{const r=await req("/api/pxe/tasks",{signal:controller.signal});if(active){setRows(r);setError("")}}
+   catch(e:any){if(active)setError(e.message||"PXE activity unavailable")}
+   finally{inFlight=false}
+  }
+  void load();const timer=window.setInterval(()=>{void load()},10000);
+  return()=>{active=false;controller.abort();window.clearInterval(timer)}
+ },[revision]);
+ async function cancel(id:string){
+  if(busy||!canControl)return;
+  setBusy(id);
+  try{await req("/api/pxe/tasks/"+encodeURIComponent(id)+"/cancel",{method:"POST"});setRows(old=>old?.map(t=>t.id===id?{...t,status:"canceled"}:t)||null);setError("");setRevision(x=>x+1)}
+  catch(e:any){setError(e.message||"Cancellation failed")}
+  finally{setBusy(null)}
+ }
+ return <section className="panel"><div className="sectionHead"><div><h3>PXE task activity</h3><p>Latest 100 boot-requested tasks. Queued tasks await an authorized imaging node; no execution progress is inferred.</p></div><button className="secondary" onClick={()=>setRevision(x=>x+1)}><RefreshCw size={15}/> Refresh</button></div>
+ {error&&<div className="alert error" role="alert">{error}{rows?" — showing last retrieved activity.":""}</div>}
+ {rows===null?<p className="muted">{error?"Unable to load PXE activity.":"Loading PXE activity…"}</p>:<div style={{overflowX:"auto"}}><table><thead><tr><th>Device</th><th>Action / Image</th><th>Requested by</th><th>Created</th><th>Status</th><th></th></tr></thead><tbody>{rows.map(t=><tr key={t.id}><td><b className="mono">{t.host_mac||t.host_uuid||"Unknown"}</b>{t.host_mac&&t.host_uuid&&<small className="block mono">{t.host_uuid}</small>}</td><td>{t.action} · {t.source_type}<small className="block mono">{t.source_id||"Capture request"}</small></td><td>{t.requested_by}</td><td>{new Date(t.created_at).toLocaleString()}</td><td><Status v={t.status}/></td><td>{canControl&&t.status==="queued"&&<button className="secondary" disabled={busy!==null} onClick={()=>void cancel(t.id)}>{busy===t.id?"Canceling…":"Cancel queued task"}</button>}</td></tr>)}{!rows.length&&<Empty cols={6}/>}</tbody></table></div>}
+ </section>
+}
 function Deployments(p:any){
  const [remoteEnabled,setRemoteEnabled]=useState(false),[grant,setGrant]=useState<any>(null),[remoteBusy,setRemoteBusy]=useState(false);
  useEffect(()=>{if(p.remoteAdmin)req("/api/remote/status").then(r=>setRemoteEnabled(!!r.enabled)).catch(()=>setRemoteEnabled(false))},[p.remoteAdmin]);
@@ -243,6 +269,7 @@ function Deployments(p:any){
    </section>
    {p.remoteAdmin&&<section className="panel"><h3>Remote image delivery</h3><p>{remoteEnabled?"Issue a two-hour read-only image credential for an assigned deployment. This is not device enrollment or disk-write authorization.":"Remote image delivery is disabled or HTTPS is unavailable."}</p>{grant&&<div className="stack"><F l="Download URL"><input readOnly value={window.location.origin+grant.path}/></F><F l="Bearer credential — share only with the authorized imaging operator"><input readOnly type="password" value={grant.token}/></F><button className="secondary" onClick={()=>navigator.clipboard.writeText(grant.token).then(()=>p.note("Credential copied")).catch(()=>p.err("Clipboard unavailable"))}>Copy credential</button><p>Expires: {new Date(grant.expires_at).toLocaleString()} · SHA-256: {grant.sha256}</p><button className="secondary" disabled={remoteBusy} onClick={()=>remoteRevoke(grant.job)}>Revoke access</button><button className="secondary" onClick={()=>setGrant(null)}>Hide credential</button></div>}</section>}
    <section className="panel"><div className="sectionHead"><div><h3>Deployment activity</h3><p>Queued, waiting, running and completed task sequences.</p></div></div><table><thead><tr><th>Host</th><th>Image / Department</th><th>Status</th><th>Progress</th><th>Current step</th><th></th></tr></thead><tbody>{p.items.map((j:Job)=><tr key={j.id}><td><b>{p.hosts.find((h:Host)=>h.id===j.host_id)?.hostname||"Unknown"}</b></td><td>{p.images.find((i:Img)=>i.id===j.image_id)?.name||"Unknown"}<small className="block">{p.departments.find((d:Dept)=>d.id===j.department_id)?.name||"No department"}</small></td><td><Status v={j.status}/></td><td><Progress v={j.progress}/></td><td>{j.current_step}</td><td>{p.remoteAdmin&&remoteEnabled&&["waiting","running"].includes(j.status)&&<><button className="secondary" disabled={remoteBusy} onClick={()=>remoteGrant(j.id)}>Remote image grant</button><button className="secondary" disabled={remoteBusy} onClick={()=>remoteRevoke(j.id)}>Revoke grant</button></>}{["failed","canceled","waiting"].includes(j.status)&&<button className="iconBtn" onClick={()=>act(j.id,"retry")}><RefreshCw size={15}/></button>}{["queued","waiting"].includes(j.status)&&<button className="iconBtn danger" onClick={()=>act(j.id,"cancel")}><XCircle size={15}/></button>}</td></tr>)}{!p.items.length&&<Empty cols={6}/>}</tbody></table></section>
+   <PXEActivity canControl={p.canControlPXE}/>
  </div>
 }
 function Directory(p:any){const [f,setF]=useState<Dir>(p.value),[password,setPassword]=useState("");useEffect(()=>setF(p.value),[p.value]);async function save(e:FormEvent){e.preventDefault();try{await req("/api/directory",{method:"PUT",body:JSON.stringify(f)});p.note("Directory settings saved");p.changed()}catch(e:any){p.err(e.message)}}async function test(){try{const r=await req("/api/directory/test",{method:"POST",body:JSON.stringify({...f,password})});p.note(r.message)}catch(e:any){p.err(e.message)}}return <section className="panel"><h3>Active Directory / LDAP</h3><p>Use LDAPS where available. The test password is not stored.</p><form onSubmit={save} className="formGrid formWrap"><F l="Domain"><input value={f.domain} onChange={e=>setF({...f,domain:e.target.value})}/></F><F l="Domain controller"><input value={f.domain_controller} onChange={e=>setF({...f,domain_controller:e.target.value})}/></F><F l="Protocol"><select value={f.protocol} onChange={e=>setF({...f,protocol:e.target.value,port:e.target.value==="ldaps"?636:389})}><option value="ldaps">LDAPS</option><option value="starttls">LDAP + StartTLS</option><option value="ldap">Plain LDAP (disabled by default)</option></select></F><F l="Port"><input type="number" value={f.port} onChange={e=>setF({...f,port:Number(e.target.value)})}/></F><F l="Base DN" wide><input value={f.base_dn} onChange={e=>setF({...f,base_dn:e.target.value})}/></F><F l="Service account"><input value={f.service_account} onChange={e=>setF({...f,service_account:e.target.value})}/></F><F l="Default computer OU"><input value={f.default_computer_ou} onChange={e=>setF({...f,default_computer_ou:e.target.value})}/></F><F l="Password for test"><input type="password" value={password} onChange={e=>setPassword(e.target.value)}/></F><div className="formButtons wide"><button className="primary">Save settings</button><button className="secondary" type="button" disabled={!password} onClick={test}><ShieldCheck size={15}/> Test connection</button></div></form></section>}
