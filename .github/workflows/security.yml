@@ -14,6 +14,20 @@ permissions:
 jobs:
   go-api:
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: reforge_ci
+          POSTGRES_PASSWORD: reforge_ci_ephemeral
+          POSTGRES_DB: reforge_queue_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U reforge_ci -d reforge_queue_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-go@v6
@@ -22,6 +36,8 @@ jobs:
           cache-dependency-path: apps/api-go/go.sum
       - name: API build and vet
         working-directory: apps/api-go
+        env:
+          REFORGE_TEST_POSTGRES_DSN: "host=127.0.0.1 port=5432 user=reforge_ci password=reforge_ci_ephemeral dbname=reforge_queue_test sslmode=disable"
         run: |
           go mod tidy -diff
           go vet ./...
