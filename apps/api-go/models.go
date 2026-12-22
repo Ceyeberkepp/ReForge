@@ -280,6 +280,7 @@ type PXETask struct {
 	Action      string    `gorm:"index;size:32" json:"action"`
 	SourceType  string    `gorm:"index;size:32" json:"source_type"`
 	SourceID    string    `gorm:"index" json:"source_id"`
+	SourceApproval string `gorm:"size:64" json:"-"`
 	RequestedBy string    `gorm:"index;size:120" json:"requested_by"`
 	Status      string    `gorm:"index;size:24" json:"status"`
 	CreatedAt   time.Time `json:"created_at"`
